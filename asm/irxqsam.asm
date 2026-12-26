@@ -19,9 +19,9 @@
 *                   builds it: RDW for V, full LRECL for F, the
 *                   carriage-control byte for A.  rc 20 when SYNAD
 *                   reported an I/O error.
-*          3 CLOSE  writes the last block.  Output that is never
-*                   CLOSEd loses that block at step end, with every
-*                   return code zero.
+*          3 CLOSE  writes the last block and frees the buffer pool.
+*                   Output that is never CLOSEd loses that block at
+*                   step end, with every return code zero.
 *
 *  ---- Record format ----
 *
@@ -136,6 +136,7 @@ DOCLOSE  DS    0H
          TM    QPFLAGS,FOPEN
          BZ    CLOSED
          CLOSE ((R4)),MF=(E,QAOPEN)
+         FREEPOOL (R4)            CLOSE keeps the buffers
 CLOSED   DS    0H
          MVI   QPFLAGS,0
          XC    QPRC,QPRC
