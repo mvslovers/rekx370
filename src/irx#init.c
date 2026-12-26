@@ -386,10 +386,15 @@ int irx_init_initenvb(struct envblock *prev_envblock,
 #endif
             if (tcb != NULL)
             {
-                irxanchr_entry_t *slot = irx_anchor_find_by_tcb(tcb);
-                if (slot != NULL)
+                irxanchr_header_t *hdr;
+                if (irx_anchor_get_handle(&hdr) == IRX_ANCHOR_RC_OK)
                 {
-                    prev = (struct envblock *)(unsigned long)slot->envblock_ptr;
+                    irxanchr_entry_t *slot = irx_anchor_find_by_tcb(tcb);
+                    if (slot != NULL)
+                    {
+                        prev = irx_anchor_envblock(slot);
+                    }
+                    irx_anchor_release_handle();
                 }
             }
         }
@@ -737,13 +742,12 @@ int irx_init_initenvb(struct envblock *prev_envblock,
     /* ----------------------------------------------------------------
      * Step 7: IRXANCHR slot allocation.
      *
-     * The table is append-only (no recycling) and holds 62 usable
-     * slots. On MVS each step starts fresh; on the cross-compile host
-     * a long-running test process may exhaust the table. A full table
-     * is not fatal: the environment is fully usable without a
-     * registered slot — it just won't appear in irx_anchor_find_*
-     * queries until a slot is freed by irxterm() and the next MVS step
-     * starts with a clean table.
+     * The table holds 62 environments at a time.  An environment that
+     * is not registered could not be told from one already terminated,
+     * so IRXTERM would free nothing (#340): with a full table, or
+     * without the table, INITENVB fails and gives everything back.
+     * Reason 24: the maximum number of environments is reached;
+     * reason 21: a module could not be loaded.
      * ---------------------------------------------------------------- */
     {
         void *tcb = NULL;
@@ -751,8 +755,12 @@ int irx_init_initenvb(struct envblock *prev_envblock,
         tcb = *(void **)0x21C; /* PSATOLD */
 #endif
         uint32_t slot_token = 0;
-        /* Ignore IRX_ANCHOR_RC_FULL — non-fatal, env remains usable. */
-        (void)irx_anchor_alloc_slot(envblk, tcb, tso_flag, &slot_token);
+        int rc = irx_anchor_alloc_slot(envblk, tcb, tso_flag, &slot_token);
+        if (rc != IRX_ANCHOR_RC_OK)
+        {
+            reason = (rc == IRX_ANCHOR_RC_FULL) ? 24 : 21;
+            goto cleanup;
+        }
     }
 
     /* ----------------------------------------------------------------
@@ -844,21 +852,6 @@ cleanup:
 /*  Static helpers shared by irx_init_findenvb                        */
 /* ================================================================== */
 
-/* Extract the envblock pointer stored in a slot.
- * MVS (24-bit): stored uint32_t is the full address.
- * 64-bit cross-compile host: alloc_slot stashed the untruncated pointer
- * in rsvd1[0..sizeof(void*)-1] to avoid 32-bit truncation (irx#anch.c). */
-static struct envblock *extract_eb_from_slot(const irxanchr_entry_t *slot)
-{
-#ifdef __MVS__
-    return (struct envblock *)(unsigned long)slot->envblock_ptr;
-#else
-    void *full_ptr = NULL;
-    memcpy(&full_ptr, slot->rsvd1, sizeof(void *));
-    return (struct envblock *)full_ptr;
-#endif
-}
-
 /* Return non-zero when eb carries the correct ENVBLOCK eye-catcher. */
 static int envblock_is_valid(const struct envblock *eb)
 {
@@ -886,25 +879,15 @@ static int envblock_is_valid(const struct envblock *eb)
 /*  Returns: 0=found, 4=not found (reason_code=4).                   */
 /* ================================================================== */
 
-int irx_init_findenvb(struct envblock **out_envblock, int *out_reason_code)
+static int findenvb_search(irxanchr_header_t *hdr,
+                           struct envblock **out_envblock,
+                           int *out_reason_code)
 {
-    irxanchr_header_t *hdr;
     irxanchr_entry_t *slots;
-    irxanchr_entry_t *best = NULL;
+    struct envblock *best = NULL;
+    uint32_t best_token = 0;
     uint32_t tcbptr;
     uint32_t i;
-
-    if (out_envblock == NULL || out_reason_code == NULL)
-    {
-        if (out_reason_code != NULL)
-        {
-            *out_reason_code = 4;
-        }
-        return 4;
-    }
-
-    *out_envblock = NULL;
-    *out_reason_code = 0;
 
     {
         void *tcb = NULL;
@@ -912,12 +895,6 @@ int irx_init_findenvb(struct envblock **out_envblock, int *out_reason_code)
         tcb = *(void **)0x21C; /* PSATOLD */
 #endif
         tcbptr = (uint32_t)(unsigned long)tcb;
-    }
-
-    if (irx_anchor_get_handle(&hdr) != IRX_ANCHOR_RC_OK)
-    {
-        *out_reason_code = 4;
-        return 4;
     }
 
     slots = (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
@@ -934,20 +911,14 @@ int irx_init_findenvb(struct envblock **out_envblock, int *out_reason_code)
      * ---------------------------------------------------------------- */
     for (i = 0; i < hdr->used; i++)
     {
-        struct envblock *eb;
+        struct envblock *eb = irx_anchor_envblock(&slots[i]);
         struct parmblock *pb;
+        uint32_t token;
 
-        if (slots[i].envblock_ptr == IRXANCHR_SLOT_FREE ||
-            slots[i].envblock_ptr == IRXANCHR_SLOT_SENTINEL)
+        if (eb == NULL || slots[i].tcb_ptr != tcbptr)
         {
             continue;
         }
-        if (slots[i].tcb_ptr != tcbptr)
-        {
-            continue;
-        }
-
-        eb = extract_eb_from_slot(&slots[i]);
         if (!envblock_is_valid(eb))
         {
             continue;
@@ -960,15 +931,17 @@ int irx_init_findenvb(struct envblock **out_envblock, int *out_reason_code)
             continue;
         }
 
-        if (best == NULL || slots[i].token > best->token)
+        token = slots[i].token;
+        if (best == NULL || token > best_token)
         {
-            best = &slots[i];
+            best = eb;
+            best_token = token;
         }
     }
 
     if (best != NULL)
     {
-        *out_envblock = extract_eb_from_slot(best);
+        *out_envblock = best;
         return 0;
     }
 
@@ -1030,24 +1003,20 @@ int irx_init_findenvb(struct envblock **out_envblock, int *out_reason_code)
      * ---------------------------------------------------------------- */
     if (is_tso())
     {
-        irxanchr_entry_t *sec_best = NULL;
+        struct envblock *sec_best = NULL;
+        uint32_t sec_token = 0;
 
         for (i = 0; i < hdr->used; i++)
         {
-            struct envblock *eb;
+            struct envblock *eb = irx_anchor_envblock(&slots[i]);
             struct parmblock *pb;
+            uint32_t token;
 
-            if (slots[i].envblock_ptr == IRXANCHR_SLOT_FREE ||
-                slots[i].envblock_ptr == IRXANCHR_SLOT_SENTINEL)
+            if (eb == NULL ||
+                !(slots[i].flags & IRXANCHR_FLAG_TSO_ATTACHED))
             {
                 continue;
             }
-            if (!(slots[i].flags & IRXANCHR_FLAG_TSO_ATTACHED))
-            {
-                continue;
-            }
-
-            eb = extract_eb_from_slot(&slots[i]);
             if (!envblock_is_valid(eb))
             {
                 continue;
@@ -1059,15 +1028,17 @@ int irx_init_findenvb(struct envblock **out_envblock, int *out_reason_code)
                 continue;
             }
 
-            if (sec_best == NULL || slots[i].token > sec_best->token)
+            token = slots[i].token;
+            if (sec_best == NULL || token > sec_token)
             {
-                sec_best = &slots[i];
+                sec_best = eb;
+                sec_token = token;
             }
         }
 
         if (sec_best != NULL)
         {
-            struct envblock *eb = extract_eb_from_slot(sec_best);
+            struct envblock *eb = sec_best;
             struct envblock **ect_slot = ectenvbk_slot();
 
             /* Populate ECTENVBK cache and backlink so subsequent FINDENVB
@@ -1091,6 +1062,35 @@ int irx_init_findenvb(struct envblock **out_envblock, int *out_reason_code)
 
     *out_reason_code = 4;
     return 4;
+}
+
+/* The search runs with the table held: it reads the slots. */
+int irx_init_findenvb(struct envblock **out_envblock, int *out_reason_code)
+{
+    irxanchr_header_t *hdr;
+
+    if (out_envblock == NULL || out_reason_code == NULL)
+    {
+        if (out_reason_code != NULL)
+        {
+            *out_reason_code = 4;
+        }
+        return 4;
+    }
+
+    *out_envblock = NULL;
+    *out_reason_code = 0;
+
+    if (irx_anchor_get_handle(&hdr) != IRX_ANCHOR_RC_OK)
+    {
+        *out_reason_code = 4;
+        return 4;
+    }
+
+    int rc = findenvb_search(hdr, out_envblock, out_reason_code);
+
+    irx_anchor_release_handle();
+    return rc;
 }
 
 /* ================================================================== */
@@ -1211,6 +1211,13 @@ int irx_init_dispatch(const char funccode[IRXINIT_FUNCCODE_LEN],
         if (rc == 0)
         {
             rc = irx_init_finish(*envblock_inout);
+            if (rc != 0)
+            {
+                /* No half-built environment is left behind. */
+                (void)irxterm(*envblock_inout);
+                *envblock_inout = NULL;
+                *out_reason_code = 4;
+            }
         }
         return rc;
     }

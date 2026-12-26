@@ -453,7 +453,7 @@ rexx370 follows IBM's contract for `ECTENVBK`, as measured by IRXPROBE Phase α 
 
 - **IRXINIT with TSOFL=1** overwrites the slot **unconditionally** with the new ENVBLOCK, whatever it held before (`src/irx#init.c`, step 8).
 - **IRXINIT with TSOFL=0** never touches the slot.
-- **IRXTERM of a TSOFL=1 environment** rolls the slot back to the most recent TSO-attached predecessor registered in IRXANCHR (`irx_anchor_find_previous_used`), or to NULL if there is none. The rollback is guarded: IRXTERM writes the slot only while it still points at the terminating ENVBLOCK.
+- **IRXTERM of a TSOFL=1 environment** rolls the slot back to the most recent TSO-attached predecessor registered in IRXANCHR (`irx_anchor_find_previous_used`: the highest token below the terminating environment's, §6.5), or to NULL if there is none. The rollback is guarded: IRXTERM writes the slot only while it still points at the terminating ENVBLOCK.
 - **IRXTERM of a TSOFL=0 environment** never touches the slot.
 
 This replaces the earlier **read-mostly / claim-if-NULL** rule (IRXINIT writes only a NULL slot). That rule was IBM-incompatible and is gone from production; `anch_push` still implements it but has no callers.
@@ -519,7 +519,8 @@ IRXINIT determines the type via a two-tier strategy:
 5. Build REXX Vector of External Entry Points (load Module Name Table, resolve each replaceable routine via BLDL/LOAD, store addresses in the vector)
 6. Initialize Host Command Environment Table (default entries: TSO, MVS, LINK, ATTACH)
 7. Initialize Function Package Table
-8. Anchor initialization (see §6.1): for TSO environments, populate `ENVBLOCK_ECTPTR` (+296) with the ECT address obtained from the cold-path walk. If `ECTENVBK` is currently 0, also write the new ENVBLOCK's address to `ECTENVBK`. If `ECTENVBK` is non-zero, leave it alone — the caller is responsible for tracking the new pointer explicitly per the SC28 reentrant-env contract. For non-TSO environments this step is a no-op.
+8. Register the environment in IRXANCHR (§6.5). With a full table IRXINIT ends with RC 20, reason 24, and when the table cannot be loaded with reason 21; either way everything allocated so far is given back and `ECTENVBK` is untouched
+8a. Anchor initialization (see §6.1): for TSO environments, populate `ENVBLOCK_ECTPTR` (+296) with the ECT address obtained from the cold-path walk and write the new ENVBLOCK's address to `ECTENVBK`. For non-TSO environments this step is a no-op.
 9. Call initialization exit (if defined)
 10. Return ENVBLOCK pointer to caller
 
@@ -535,14 +536,31 @@ the code** — see §12.
 
 ## 6.4 Termination (IRXTERM)
 
-Mirror of §6.3:
+The IRXTERM load module runs `irxterm()` (`src/irx#term.c`), the mirror of §6.3:
 
-1. Call termination exit (if defined) — Phase 6
-2. Anchor cleanup (see §6.1): for TSO environments, if `ECTENVBK` currently points at this ENVBLOCK, clear it to 0. If the terminating ENVBLOCK is not the one in `ECTENVBK` — the typical case for explicit `IRXINIT`/`IRXTERM` from caller code, where the new ENVBLOCK never occupied the anchor slot — `ECTENVBK` is left unchanged. For non-TSO environments this step is a no-op.
-3. Free Function Package Table, Host Command Environment Table, REXX Vector of External Entry Points
-4. Free Work Block Extension
-5. Free PARMBLOCK
-6. Free ENVBLOCK
+1. Check the address against IRXANCHR, then the eye-catcher. An address that is not a live environment ends with RC 20 and nothing is freed, so a second IRXTERM for one environment is harmless
+2. Call the I/O routine with RXFTERM while the work block still exists
+3. Free the work block with its pooled strings, the lstring allocator and the block of the last condition; free SUBCOMTB
+4. `irx_init_term()`: DELETE the replaceable routines IRXINIT LOADed, free IRXEXTE, MODNAMET and PARMBLOCK. No DELETE when another task than the creating one terminates the environment (§6.5)
+5. Release the IRXANCHR slot — before the ENVBLOCK is freed
+6. Anchor cleanup (see §6.1) for TSO environments
+7. Free the ENVBLOCK
+8. DELETE the environment's LOAD of IRXANCHR, last
+
+Not done yet: the termination exit and the Function Package Table (Phase 6).
+
+## 6.5 The environment table (IRXANCHR)
+
+IRXANCHR is a 64-slot table in a load module of its own; slots 0 and 2 are never allocated, so **62 environments can be alive at a time** in an address space.
+
+**Slots.** Unused slots are taken first, from the high-water mark up; when none is left, freed slots are used again. A slot number therefore says nothing about the age of an environment. Every allocation gets the next token of the address space, and everything that needs "newer" or "older" compares tokens: `irx_anchor_find_by_tcb`, FINDENVB, the ECTENVBK rollback, and `FINDENV` in `tso/IKJCT437.ASM`.
+
+**Several tasks.** A slot is claimed with CS (free → sentinel, which every reader skips), filled, and published by storing the ENVBLOCK address last. A reader loads that word once (`irx_anchor_envblock`) and works with the value: the slot may be freed and claimed again at any time. The token counter and the high-water mark are updated with CS as well. The CS is `irx_svc_cas()` (`src/irx#svc.c`): IRXINIT and IRXTERM link no libc370 services (#298).
+
+**How long the table lives.** Each environment holds one LOAD of IRXANCHR from IRXINIT to the end of IRXTERM; every other access gives its own LOAD back (`irx_anchor_release_handle`). The table exists as long as an environment does, or as long as somebody else holds the module (IKJEFTRX for a TSO session). When the last one is gone the module is deleted and the next IRXINIT starts with an empty table. Two limits follow from LOAD/DELETE being counted per task:
+
+- When a task other than the creating one terminates an environment, no DELETE is issued for it, neither of IRXANCHR nor of the replaceable routines — it would take away the hold of one of the terminating task's own environments. The creator's LOADs go when that task ends.
+- A task that ends without IRXTERM leaves its entry in the table (#341).
 
 ---
 

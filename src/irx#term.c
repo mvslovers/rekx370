@@ -1,17 +1,20 @@
 /* ------------------------------------------------------------------ */
 /*  irx#term.c - IRXTERM: Terminate a Language Processor Environment  */
 /*                                                                    */
-/*  irx_init_term() — 6-step C-core:                                  */
-/*    1. Validate eye-catcher                                         */
-/*    2. IRXANCHR slot lookup (idempotency guard); save slot ptr      */
+/*  irxterm() — the full teardown, and what the IRXTERM load module   */
+/*  runs: frees the work block, its pooled strings and SUBCOMTB, then */
+/*  delegates to irx_init_term().  Nothing is freed unless the        */
+/*  environment is registered in IRXANCHR (#340).                     */
+/*                                                                    */
+/*  irx_init_term() — the C-core:                                     */
+/*    1. Validate the ENVBLOCK address                                */
+/*    2. IRXANCHR slot lookup (idempotency guard); save token and TCB */
 /*    3. Free IRXEXTE + PARMBLOCK (reverse of INITENVB steps 6, 5)   */
 /*    4a. Release IRXANCHR slot                                       */
 /*    4b. ECTENVBK rollback to predecessor (TSO-attached envs only;   */
 /*        only when we currently own the slot — CON-14, CON-1 §6.1)  */
 /*    5. Free ENVBLOCK itself                                         */
-/*                                                                    */
-/*  irxterm() — compat wrapper that frees wkbi / SUBCOMTB /          */
-/*  workblok_ext (Phase 2+ state) before delegating to irx_init_term. */
+/*    6. Give back the environment's LOAD of IRXANCHR, last           */
 /*                                                                    */
 /*  Ref: SC28-1883-0 §15 (IRXTERM)                                   */
 /*  Ref: CON-1 §6.4 (IRXTERM flow), §6.1 (coexistence guard)        */
@@ -85,30 +88,41 @@ static void stor_free(void **ptr, struct envblock *envblk)
     }
 }
 
+/* The caller's TCB (PSATOLD); 0 on the host, as at allocation time. */
+static uint32_t term_tcb(void)
+{
+#ifdef __MVS__
+    return (uint32_t)(unsigned long)*(void **)0x21C;
+#else
+    return 0;
+#endif
+}
+
 /* ================================================================== */
-/*  irx_init_term — 5-step IRXTERM C-core (WP-I1c.3)                 */
+/*  irx_init_term — IRXTERM C-core (WP-I1c.3)                         */
 /* ================================================================== */
 
 int irx_init_term(struct envblock *envblock, int *out_reason_code)
 {
-    irxanchr_entry_t *my_slot;
-    int my_is_tso;
+    irxanchr_header_t *hdr;
+    irxanchr_entry_t *my_slot = NULL;
     void *p;
 
-    /* Step 1: Validate eye-catcher. */
-    if (envblock == NULL ||
-        memcmp(envblock->envblock_id, ENVBLOCK_ID, 8) != 0)
+    /* Step 1 and 2: the IRXANCHR slot -- the idempotency guard -- and
+     * the eye-catcher.  The table is asked first, so that the storage
+     * of an environment already terminated is not read.  The handle
+     * keeps the table in place while the slot is in use. */
+    if (envblock != NULL &&
+        irx_anchor_get_handle(&hdr) == IRX_ANCHOR_RC_OK)
     {
-        if (out_reason_code != NULL)
+        my_slot = irx_anchor_find_by_envblock(envblock);
+        if (my_slot == NULL ||
+            memcmp(envblock->envblock_id, ENVBLOCK_ID, 8) != 0)
         {
-            *out_reason_code = 4;
+            my_slot = NULL;
+            irx_anchor_release_handle();
         }
-        return 20;
     }
-
-    /* Step 2: IRXANCHR slot lookup — idempotency guard.
-     * Save the slot pointer; step 4b uses it after slot free. */
-    my_slot = irx_anchor_find_by_envblock(envblock);
     if (my_slot == NULL)
     {
         if (out_reason_code != NULL)
@@ -117,7 +131,17 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
         }
         return 20;
     }
-    my_is_tso = (my_slot->flags & IRXANCHR_FLAG_TSO_ATTACHED) != 0;
+
+    /* Read now: once freed, the slot may be claimed by another task. */
+    uint32_t my_token = my_slot->token;
+    uint32_t my_tcb = my_slot->tcb_ptr;
+    int my_is_tso = (my_slot->flags & IRXANCHR_FLAG_TSO_ATTACHED) != 0;
+
+    /* A DELETE only undoes a LOAD of the same task: issued by another
+     * task it would take away the hold of one of that task's own
+     * environments, and the module would go while that environment
+     * still uses it.  The creator's LOADs are left to its task. */
+    int own_task = my_tcb == term_tcb();
 
     /* Step 2b: let the I/O routine close its files while it is still
      * loaded (#302). */
@@ -135,7 +159,8 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
      * routine it LOADs (IRXUID, IRXMSGID, IRXINOUT, #255), so the copy
      * records what is actually wired and never asks for a DELETE that
      * was never a LOAD.  An environment built by an older IRXINIT has
-     * blank default slots and gets no DELETE for them. */
+     * blank default slots and gets no DELETE for them.  Another task's
+     * LOADs stay with that task (own_task above). */
     {
         struct parmblock *tpb =
             (struct parmblock *)envblock->envblock_parmblock;
@@ -158,7 +183,7 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
             for (int i = 0; i < (int)(sizeof(slots) / sizeof(slots[0])); i++)
             {
                 char rtname[9];
-                if (term_slot_name(slots[i], rtname))
+                if (own_task && term_slot_name(slots[i], rtname))
                 {
                     (void)irx_svc_delete(rtname);
                 }
@@ -172,9 +197,8 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
     stor_free((void **)&envblock->envblock_irxexte, envblock);
     stor_free((void **)&envblock->envblock_parmblock, envblock);
 
-    /* Step 4a: Release IRXANCHR slot (envblock_ptr set to SLOT_FREE).
-     * my_slot still points into the table — the pointer itself is valid
-     * for find_previous_used even though envblock_ptr is now zeroed. */
+    /* Step 4a: Release IRXANCHR slot (envblock_ptr set to SLOT_FREE),
+     * before the ENVBLOCK address can be handed out again. */
     irx_anchor_free_slot(envblock);
 
     /* Step 4b: ECTENVBK predecessor rollback (TSO-attached envs only).
@@ -186,27 +210,22 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
         struct envblock **ect_slot = ectenvbk_slot();
         if (ect_slot != NULL && *ect_slot == envblock)
         {
-            irxanchr_entry_t *prev = irx_anchor_find_previous_used(my_slot);
-            if (prev != NULL)
-            {
-#ifndef __MVS__
-                void *full_ptr = NULL;
-                memcpy(&full_ptr, prev->rsvd1, sizeof(void *));
-                *ect_slot = (struct envblock *)full_ptr;
-#else
-                *ect_slot = (struct envblock *)(unsigned long)prev->envblock_ptr;
-#endif
-            }
-            else
-            {
-                *ect_slot = NULL;
-            }
+            /* NULL when there is no predecessor. */
+            *ect_slot = irx_anchor_find_previous_used(my_token);
         }
     }
 
     /* Step 5: Free ENVBLOCK itself (no envblock context for this free). */
     p = envblock;
     irxstor(RXSMFRE, 0, &p, NULL);
+
+    /* Step 6: give back this call's handle, then the environment's own
+     * LOAD of IRXANCHR (own_task above). */
+    irx_anchor_release_handle();
+    if (own_task)
+    {
+        irx_anchor_release_handle();
+    }
 
     if (out_reason_code != NULL)
     {
@@ -216,7 +235,7 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
 }
 
 /* ================================================================== */
-/*  irxterm — compat wrapper                                          */
+/*  irxterm — full teardown                                           */
 /*                                                                    */
 /*  Frees Phase 2+ state (wkbi, SUBCOMTB, workblok_ext) that lives   */
 /*  outside irx_init_term's scope, then delegates the remaining       */
@@ -230,8 +249,10 @@ int irxterm(struct envblock *envblk)
     struct subcomtb_header *subcmd;
     int reason = 0;
 
-    /* 1. Validate — must precede any envblk dereference. */
-    if (envblk == NULL ||
+    /* 1. Validate, table first — this must precede anything that frees,
+     * or a second IRXTERM for one environment would free its storage
+     * twice. */
+    if (envblk == NULL || irx_anchor_find_by_envblock(envblk) == NULL ||
         memcmp(envblk->envblock_id, ENVBLOCK_ID, 8) != 0)
     {
         return 20;
@@ -269,6 +290,9 @@ int irxterm(struct envblock *envblk)
         {
             stor_free(&wkbi->wkbi_lstr_alloc, envblk);
         }
+
+        /* The block of the last condition raised (irx#cond.c). */
+        stor_free((void **)&wkbi->wkbi_last_condition, envblk);
 
         envblk->envblock_workblok_ext = NULL;
         stor_free((void **)&wkbi, envblk);

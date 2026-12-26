@@ -128,7 +128,7 @@ sources = [
 # ---------------------------------------------------------------
 # IRXTERM - HLASM Entry-Point Wrapper for the IRXTERM Programming
 #          Service (SC28-1883-0 §15). Reads R0=ENVBLOCK, calls the
-#          C-core irx_init_term (asm() alias IRXITERM), and reads
+#          full teardown irxterm() (asm() alias IRXTERMC), and reads
 #          back ECTENVBK via anch_curr (alias ANCHCURR) to return
 #          the predecessor envblock in R0.
 #
@@ -569,6 +569,56 @@ name = "TSTANSL"
 rent = false
 reus = false
 sources = ["test/tstansl.c", "src/irx#anch.c", "src/irx#svc.c"]
+
+# ---------------------------------------------------------------
+# TSTLEAK - GitHub #340: storage and table behaviour of the production
+# IRXINIT / IRXEXEC / IRXTERM, LOADed from the LINKLIB: nothing lost
+# over more than 62 environments, a full table rejects (RC 20, reason
+# 24), a second IRXTERM ends with RC 20. TSTLOOKP (more than 32768
+# FINDENVB and CHEKENVB) and TSTMANY (more than 16384 environments in
+# sequence) are the same program with another PARM: all of it in one
+# step needs more CPU time than the default. Links none of the C core.
+# ---------------------------------------------------------------
+[[test]]
+name = "TSTLEAK"
+parm = "BASE"
+rent = false
+reus = false
+host = false
+sources = ["test/tstleak.c", "test/trxcall.asm", "test/trxldc.asm"]
+
+[[test]]
+name = "TSTLOOKP"
+parm = "FIND"
+rent = false
+reus = false
+host = false
+sources = ["test/tstleak.c", "test/trxcall.asm", "test/trxldc.asm"]
+
+[[test]]
+name = "TSTMANY"
+parm = "MANY"
+rent = false
+reus = false
+host = false
+sources = ["test/tstleak.c", "test/trxcall.asm", "test/trxldc.asm"]
+
+# ---------------------------------------------------------------
+# TSTCONC - GitHub #217: subtasks of one address space create and
+# terminate environments at the same time, through the production
+# modules, and then claim and free table slots as fast as they can with
+# the anchor code. Last, one task terminates an environment of another.
+# PARM: iterations per task. A real race needs two CPUs.
+# The two assembler stubs stay last: listed before the C sources they
+# end a text block, which is then written short, without one of them
+# (mvslovers/cc370#1052). The order may change once that is fixed.
+# ---------------------------------------------------------------
+[[test]]
+name = "TSTCONC"
+rent = false
+reus = false
+host = false
+sources = ["test/tstconc.c", "src/irx#anch.c", "src/irx#svc.c", "test/trxcall.asm", "test/trxldc.asm"]
 
 # ---------------------------------------------------------------
 # TSTINIT - WP-I1c.1 IRXINIT INITENVB C-Core unit tests.

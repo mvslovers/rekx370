@@ -9,11 +9,24 @@
 /*  name: NUL-terminated, 1-8 characters, already upper case (all     */
 /*  callers pass literals or MODNAMET slots).  MVS only.              */
 /*                                                                    */
+/*  irx_svc_cas() is the S/370 compare and swap (#217), on MVS and    */
+/*  on the host.                                                      */
+/*                                                                    */
 /*  (c) 2026 mvslovers - REXX/370 Project                             */
 /* ------------------------------------------------------------------ */
 
 #ifndef IRXSVC_H
 #define IRXSVC_H
+
+#include <stdint.h>
+
+/* Compare and swap: store new_value in *mem only if *mem still holds
+ * *expect, in one instruction (CS).  Semantics of libc370's __cas(),
+ * which IRXINIT and IRXTERM do not link (#298).
+ * Returns 0 = swapped, 1 = not swapped and *expect now holds the value
+ * found in *mem, -1 = mem or expect is NULL. */
+int irx_svc_cas(uint32_t *mem, uint32_t *expect,
+                uint32_t new_value) asm("IRXSVCS");
 
 #ifdef __MVS__
 /* LOAD EP=name: entry point address, or NULL if the module cannot be
