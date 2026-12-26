@@ -92,6 +92,7 @@ R4       EQU   4
 R5       EQU   5
 R6       EQU   6
 R7       EQU   7
+R8       EQU   8
 R12      EQU   12
 R13      EQU   13
 R14      EQU   14
@@ -383,10 +384,13 @@ N43RET   LR    R15,R5
 *  FINDENV - the environment to use, checked against IRXANCHR.
 *            R2 = ECTENVBK value (never read through), R3 -> ECT,
 *            R4 -> IRXANCHR table, link in R11.  Out: R2 = a live
-*            ENVBLOCK or 0.  Uses R0, R1, R14, R15.
+*            ENVBLOCK or 0.  Uses R0, R1, R8, R14, R15.
 *            Table: 32-byte header (+16 used = high-watermark), then
 *            40-byte entries: +0 envblock_ptr (0 free, -1 sentinel),
-*            +32 flags (X'40' in the first byte: TSO-attached).
+*            +4 token (rises with every environment), +32 flags
+*            (X'40' in the first byte: TSO-attached).
+*            Freed slots are used again, so the slot number says
+*            nothing about age: the token does.
 *            ENVBLOCK+296 is envblock_ectptr (include/irxanchr.h,
 *            include/irx.h).
 * ------------------------------------------------------------------
@@ -410,6 +414,7 @@ FE1LP    C     R2,0(,R15)
          BCT   R0,FE1LP
 *  pass 2: the newest TSO-attached environment of this ECT
 FEPASS2  SR    R2,R2
+         SR    R8,R8              token of R2
          LA    R15,32(,R4)
 FE2LP    L     R0,0(,R15)         envblock_ptr
          LTR   R0,R0              free
@@ -421,7 +426,11 @@ FE2LP    L     R0,0(,R15)         envblock_ptr
          LR    R14,R0
          C     R3,296(,R14)       envblock_ectptr = this ECT?
          BNE   FE2NEXT
-         LR    R2,R0              later slots are newer: keep last
+         L     R14,4(,R15)        token
+         CLR   R14,R8             newer than the one kept?
+         BNH   FE2NEXT
+         LR    R8,R14
+         LR    R2,R0
 FE2NEXT  LA    R15,40(,R15)
          BCT   R1,FE2LP
          BR    R11

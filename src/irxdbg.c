@@ -175,9 +175,11 @@ static int cmd_anch(int argc, char **argv)
                (unsigned)slots[i].anchor_hint);
     }
 
+    /* Freed slots are used again; slots 0 and 2 never are. */
     printf("\nActive entries: %d / Free slots: %u\n",
-           active, (unsigned)(hdr->total - hdr->used));
+           active, (unsigned)(hdr->total - 2 - active));
 
+    irx_anchor_release_handle();
     return RC_OK;
 }
 
@@ -205,6 +207,7 @@ static int cmd_clear(int argc, char **argv)
     printf("IRXANCHR reset: USED=%u, token_counter=%u, sentinels restored\n",
            (unsigned)hdr->used, (unsigned)read_token_counter(hdr));
 
+    irx_anchor_release_handle();
     return RC_OK;
 }
 

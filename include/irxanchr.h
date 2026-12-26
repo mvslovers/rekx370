@@ -53,6 +53,24 @@
 /*  Slot 0 and Slot 2 are permanent sentinels; neither is allocated.  */
 /*  Layout mirrors asm/irxanchr.asm byte-for-byte.                    */
 /*                                                                    */
+/*  Slots are used in ascending order first; once none is left above  */
+/*  USED, freed slots are used again (#340).  A slot number therefore */
+/*  says nothing about the age of an environment -- the token does.   */
+/*                                                                    */
+/*  Several tasks of one address space may create and terminate       */
+/*  environments at the same time (#217).  A slot is claimed with CS  */
+/*  (FREE -> SENTINEL, which every reader skips), filled, and then    */
+/*  published by storing the ENVBLOCK address last.                   */
+/*                                                                    */
+/*  How long the table lives: every environment holds one LOAD of     */
+/*  IRXANCHR, from IRXINIT to the end of IRXTERM, and every other     */
+/*  access gives its own LOAD back.  The table therefore exists       */
+/*  exactly as long as an environment does (or as long as somebody    */
+/*  else holds the module, as IKJEFTRX does for a TSO session).       */
+/*  A LOAD belongs to the task that issued it: when another task      */
+/*  terminates the environment, the creating task's LOAD stays until  */
+/*  that task ends.                                                   */
+/*                                                                    */
 /*  Note: envblock_ptr and tcb_ptr in irxanchr_entry_t are uint32_t   */
 /*  (not void*) so sizeof(irxanchr_entry_t) == 40 holds on both       */
 /*  MVS 3.8j and the Linux cross-compile host.                        */
@@ -181,6 +199,8 @@ typedef char irxanchr_entry_flags_ofs_[(offsetof(irxanchr_entry_t, flags) == 32)
 /* ================================================================== */
 
 /* Claim a free slot; sets envblock_ptr, token, tcb_ptr, flags.
+ * On success the caller keeps one reference to the table (the hold of
+ * the environment): give it back with irx_anchor_release_handle().
  * is_tso=1 sets flags=IRXANCHR_FLAG_TSO_ATTACHED (TSO env); is_tso=0
  * leaves flags=0x00000000 (non-TSO env). The flag does NOT track
  * slot occupancy — that lives in envblock_ptr.
@@ -189,27 +209,35 @@ int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
                           uint32_t *out_token) asm("ANCHALOC");
 
 /* Release the slot for envblock (sets envblock_ptr = IRXANCHR_SLOT_FREE).
- * USED remains at high-watermark (never decremented).
+ * USED remains at high-watermark (never decremented).  Does not give up
+ * the environment's hold on the table.
  * Returns 0 on success, non-zero if not found. */
 int irx_anchor_free_slot(void *envblock) asm("ANCHFREE");
 
-/* Locate slot by envblock or tcb. Returns NULL if not found. */
+/* Locate slot by envblock or tcb. Returns NULL if not found.
+ * The functions returning a slot pointer give their own reference back:
+ * the pointer stays valid only while an environment, or the caller
+ * (irx_anchor_get_handle), holds the table. */
 irxanchr_entry_t *irx_anchor_find_by_envblock(void *envblock) asm("ANCHFENV");
 irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb) asm("ANCHFTCB");
 
-/* Walk backwards from current_slot-1 to slot 0. Returns the first slot
- * that is occupied by a TSO-attached env (envblock_ptr is USED and
- * flags has IRXANCHR_FLAG_TSO_ATTACHED set). Returns NULL when no such
- * predecessor exists.
+/* Return the slot of the newest TSO-attached environment that is older
+ * than token: the highest token below it among the occupied slots with
+ * IRXANCHR_FLAG_TSO_ATTACHED. Returns NULL when there is none.
  *
  * Used exclusively by irx_init_term() to compute the ECTENVBK rollback
- * target (IRXPROBE Phase α, CON-14). */
-irxanchr_entry_t *irx_anchor_find_previous_used(
-    const irxanchr_entry_t *current_slot) asm("ANCHFPRV");
+ * target (IRXPROBE Phase α, CON-14).  It takes the token and not the
+ * terminating slot, which may already belong to somebody else. */
+irxanchr_entry_t *irx_anchor_find_previous_used(uint32_t token) asm("ANCHFPRV");
 
 /* LOAD EP=IRXANCHR wrapper; verifies eye-catcher.
- * Returns 0 on success, non-zero on load/validation failure. */
+ * Returns 0 on success, non-zero on load/validation failure.  Every
+ * successful call takes a reference that
+ * irx_anchor_release_handle() gives back. */
 int irx_anchor_get_handle(irxanchr_header_t **out_anchor) asm("ANCHGET");
+
+/* DELETE EP=IRXANCHR: give one reference back. */
+void irx_anchor_release_handle(void) asm("ANCHREL");
 
 /* ================================================================== */
 /*  Cross-compile test helper (host builds only)                      */
@@ -220,6 +248,10 @@ int irx_anchor_get_handle(irxanchr_header_t **out_anchor) asm("ANCHGET");
  * inspect this buffer directly. Never call on MVS. */
 #ifndef __MVS__
 void *_irxanchr_host_buf(void);
+
+/* Number of references taken and not yet given back.  The table is not
+ * dropped on the host when it reaches zero. */
+int _irxanchr_host_refs(void);
 #endif
 
 /* Reset the IRXANCHR table to initial state (USED=0, token counter=0,

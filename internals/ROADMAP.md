@@ -6,7 +6,7 @@ Forward-looking development plan. This is the **single source of truth** for
 database; this file orders the open work into strategic axes and is kept current
 as phases complete.
 
-Last updated: 2026-10-05
+Last updated: 2026-12-26
 
 ---
 
@@ -356,6 +356,22 @@ needed for a *complete* REXX.
 > with the output itself, not the RC: background SAY lands in SYSTSPRT
 > (JOB01189), foreground SAY on the terminal (s3270 session). Reads (WP-33b)
 > are still open.
+
+> **2026-12-26 — no storage lost per environment (#340, #217).** A program
+> that runs many execs in one address space lost storage on every run and
+> failed after many of them. Four causes: the IRXTERM load module ran only
+> the core teardown (work block, SUBCOMTB and pooled strings stayed); freed
+> IRXANCHR slots were never used again, so after 62 environments IRXTERM
+> ended with RC 20; IRXANCHR was LOADed on every access and never DELETEd
+> (S906 at the 32768th LOAD); and the default I/O routine closed its DCB
+> without freeing the QSAM buffer pool (144 bytes per environment). Now IRXTERM runs `irxterm()`, freed
+> slots are reused (age is the token, not the slot number, also in
+> IKJCT437), each environment holds exactly one LOAD, slots are claimed with
+> CS, and a full table makes IRXINIT fail with RC 20, reason 24. Tests:
+> `TSTLEAK`, `TSTLOOKP`, `TSTMANY`, `TSTCONC`, `TSTTERM` T12-T15,
+> `TSTANSL`. The rules are in
+> `architecture.md` §6.5. Open: entries of tasks that end without IRXTERM
+> are never removed (#341).
 
 > **2026-09-27 — module cut (#254).** IRXINIT and IRXTERM link only the
 > environment core: 44 K each instead of 331 K. They used to carry the whole

@@ -1,16 +1,20 @@
 /* ------------------------------------------------------------------ */
 /*  tstansl.c - IRXANCHR Slot-Management-API tests (WP-I1a.3)         */
 /*                                                                    */
-/*  Eight test cases pinning down the IBM-observed slot-allocation    */
-/*  behaviour:                                                        */
+/*  Test cases pinning down the slot-allocation behaviour:            */
 /*    1. Alloc/find/free round-trip; USED stays at high-watermark      */
-/*    2. High-watermark never shrinks; next alloc uses N+1, not freed  */
+/*    2. Unused slots first; freed slots are used again when no unused */
+/*       one is left (#340)                                            */
 /*    3. Sentinel integrity (Slot 0, Slot 2) across alloc/free cycles  */
 /*    4. Token counter is strictly monotonic (free + re-alloc > old)   */
 /*    5. Table-full: 62nd alloc succeeds, 63rd returns RC=FULL         */
 /*    6. find_by_tcb returns the highest-token entry for a TCB         */
 /*    7. get_handle returns RC=BAD_EYE on corrupt eye-catcher (host)   */
 /*    8. is_tso flag steers FLAGS field; lookup is flag-agnostic       */
+/*    9. After reuse the slot number says nothing about age: lookups   */
+/*       go by token                                                   */
+/*   10. Every call gives its reference to the table back; an          */
+/*       allocated environment keeps one (host)                        */
 /*                                                                    */
 /*  Cross-compile build:                                              */
 /*    gcc -I include -I contrib/lstring370-0.1.0-dev/include \        */
@@ -71,6 +75,7 @@ static irxanchr_entry_t *get_slots(void)
     {
         return NULL;
     }
+    irx_anchor_release_handle(); /* main() keeps the table */
     return (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
 }
 
@@ -81,6 +86,7 @@ static uint32_t get_used(void)
     {
         return IRXANCHR_SLOT_SENTINEL; /* distinct sentinel for caller */
     }
+    irx_anchor_release_handle();
     return hdr->used;
 }
 
@@ -120,51 +126,78 @@ static void test_1_round_trip(void)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Test 2: high-watermark does not shrink; no recycling below it      */
+/*  Test 2: unused slots first, then freed slots again                 */
 /* ------------------------------------------------------------------ */
 
-static void test_2_hwm_no_recycle(void)
+static void test_2_unused_first_then_reuse(void)
 {
-    uint32_t tok_a, tok_b, tok_c, tok_d;
+    uint32_t tok = 0;
+    uint32_t tok_reused = 0;
     irxanchr_entry_t *slots;
+    int i;
+    int rc;
+    int filled = 0;
 
-    printf("--- Test 2: high-watermark / no recycling\n");
+    printf("--- Test 2: unused slots first, then reuse\n");
     irx_anchor_table_reset();
     slots = get_slots();
 
-    irx_anchor_alloc_slot(ENV(2), TCB(1), /*is_tso=*/1, &tok_a);
+    irx_anchor_alloc_slot(ENV(2), TCB(1), /*is_tso=*/1, &tok);
     CHECK(slots != NULL &&
               slots[1].envblock_ptr == (uint32_t)(unsigned long)ENV(2),
           "T2: env_A lands in slot 1");
     CHECK(get_used() == 2, "T2: USED = 2 after env_A");
 
     /* Slot 2 is a permanent sentinel — env_B must skip it → slot 3. */
-    irx_anchor_alloc_slot(ENV(3), TCB(1), /*is_tso=*/1, &tok_b);
+    irx_anchor_alloc_slot(ENV(3), TCB(1), /*is_tso=*/1, &tok);
     CHECK(slots != NULL &&
               slots[3].envblock_ptr == (uint32_t)(unsigned long)ENV(3),
           "T2: env_B lands in slot 3 (slot 2 is sentinel)");
-    CHECK(get_used() == 4, "T2: USED = 4 after env_B");
 
-    irx_anchor_alloc_slot(ENV(4), TCB(1), /*is_tso=*/1, &tok_c);
-    CHECK(slots != NULL &&
-              slots[4].envblock_ptr == (uint32_t)(unsigned long)ENV(4),
-          "T2: env_C lands in slot 4");
-    CHECK(get_used() == 5, "T2: USED = 5 after env_C");
-
+    irx_anchor_alloc_slot(ENV(4), TCB(1), /*is_tso=*/1, &tok);
     irx_anchor_free_slot(ENV(3));
     CHECK(get_used() == 5, "T2: USED stays 5 after freeing env_B");
 
-    /* Append-only: next alloc starts at USED=5, not recycled slot 3. */
-    irx_anchor_alloc_slot(ENV(5), TCB(1), /*is_tso=*/1, &tok_d);
+    /* While unused slots are left, the freed one is passed over. */
+    irx_anchor_alloc_slot(ENV(5), TCB(1), /*is_tso=*/1, &tok);
     CHECK(slots != NULL &&
               slots[5].envblock_ptr == (uint32_t)(unsigned long)ENV(5),
-          "T2: env_D lands in slot 5 (no recycling of freed slot 3)");
-    CHECK(get_used() == 6, "T2: USED = 6 after env_D");
+          "T2: env_D lands in unused slot 5, not in freed slot 3");
 
-    (void)tok_a;
-    (void)tok_b;
-    (void)tok_c;
-    (void)tok_d;
+    /* Fill the unused slots 6..63. */
+    for (i = 6; i < IRXANCHR_TOTAL_SLOTS; i++)
+    {
+        if (irx_anchor_alloc_slot(ENV(100 + i), TCB(1), 1, &tok) ==
+            IRX_ANCHOR_RC_OK)
+        {
+            filled++;
+        }
+    }
+    CHECK(filled == IRXANCHR_TOTAL_SLOTS - 6, "T2: unused slots all taken");
+    CHECK(get_used() == IRXANCHR_TOTAL_SLOTS, "T2: USED = TOTAL");
+
+    /* Now the freed slot is used again. */
+    rc = irx_anchor_alloc_slot(ENV(6), TCB(1), /*is_tso=*/1, &tok_reused);
+    CHECK(rc == IRX_ANCHOR_RC_OK, "T2: alloc succeeds with a freed slot");
+    CHECK(slots != NULL &&
+              slots[3].envblock_ptr == (uint32_t)(unsigned long)ENV(6),
+          "T2: freed slot 3 is used again");
+    CHECK(tok_reused > tok, "T2: the reused slot gets a newer token");
+    CHECK(get_used() == IRXANCHR_TOTAL_SLOTS, "T2: USED unchanged by reuse");
+
+    /* Many more cycles than the table has slots. */
+    filled = 0;
+    for (i = 0; i < 1000; i++)
+    {
+        irx_anchor_free_slot(ENV(6));
+        if (irx_anchor_alloc_slot(ENV(6), TCB(1), 1, &tok) ==
+            IRX_ANCHOR_RC_OK)
+        {
+            filled++;
+        }
+        irx_anchor_release_handle(); /* the hold of the freed one */
+    }
+    CHECK(filled == 1000, "T2: 1000 alloc/free cycles on a full table");
 }
 
 /* ------------------------------------------------------------------ */
@@ -259,6 +292,11 @@ static void test_5_table_full(void)
     rc = irx_anchor_alloc_slot(ENV(200), TCB(1), /*is_tso=*/1, &tok);
     CHECK(rc == IRX_ANCHOR_RC_FULL,
           "T5: 63rd allocation returns RC=FULL");
+
+    irx_anchor_free_slot(ENV(130));
+    rc = irx_anchor_alloc_slot(ENV(200), TCB(1), /*is_tso=*/1, &tok);
+    CHECK(rc == IRX_ANCHOR_RC_OK,
+          "T5: after one free the allocation succeeds");
 
     (void)tok;
 }
@@ -389,6 +427,87 @@ static void test_8_is_tso_flag(void)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Test 9: slot number is not age                                     */
+/* ------------------------------------------------------------------ */
+
+static void test_9_age_by_token(void)
+{
+    uint32_t tok_old = 0;
+    uint32_t tok_last = 0;
+    uint32_t tok_new = 0;
+    uint32_t tok = 0;
+    irxanchr_entry_t *slots;
+    irxanchr_entry_t *e;
+    int i;
+
+    printf("--- Test 9: age is the token, not the slot number\n");
+    irx_anchor_table_reset();
+    slots = get_slots();
+
+    /* slot 1: non-TSO filler, freed later.  Slots 3..62: non-TSO.
+     * Slot 63: a TSO env, the older one. */
+    irx_anchor_alloc_slot(ENV(50), TCB(1), /*is_tso=*/0, &tok_old);
+    for (i = 3; i < IRXANCHR_TOTAL_SLOTS - 1; i++)
+    {
+        irx_anchor_alloc_slot(ENV(100 + i), TCB(1), 0, &tok);
+    }
+    irx_anchor_alloc_slot(ENV(51), TCB(1), /*is_tso=*/1, &tok_last);
+
+    irx_anchor_free_slot(ENV(50));
+    irx_anchor_alloc_slot(ENV(52), TCB(1), /*is_tso=*/1, &tok_new);
+    CHECK(slots != NULL &&
+              slots[1].envblock_ptr == (uint32_t)(unsigned long)ENV(52),
+          "T9: the newest env sits in slot 1, below the older one");
+    CHECK(tok_new > tok_last, "T9: and has the higher token");
+
+    e = irx_anchor_find_previous_used(tok_new);
+    CHECK(e != NULL && e->envblock_ptr == (uint32_t)(unsigned long)ENV(51),
+          "T9: predecessor of slot 1 is the older env in slot 63");
+
+    e = irx_anchor_find_previous_used(tok_last);
+    CHECK(e == NULL, "T9: the oldest TSO env has no predecessor");
+
+    e = irx_anchor_find_by_tcb(TCB(1));
+    CHECK(e != NULL && e->envblock_ptr == (uint32_t)(unsigned long)ENV(52),
+          "T9: find_by_tcb returns the newest, in slot 1");
+}
+
+/* ------------------------------------------------------------------ */
+/*  Test 10: references to the table are given back (host)             */
+/* ------------------------------------------------------------------ */
+
+static void test_10_references(void)
+{
+#ifndef __MVS__
+    uint32_t tok = 0;
+    int before;
+
+    printf("--- Test 10: every call gives its reference back\n");
+    irx_anchor_table_reset();
+    before = _irxanchr_host_refs();
+
+    irx_anchor_alloc_slot(ENV(60), TCB(1), 1, &tok);
+    CHECK(_irxanchr_host_refs() == before + 1,
+          "T10: an allocated environment keeps one reference");
+
+    irx_anchor_find_by_envblock(ENV(60));
+    irx_anchor_find_by_envblock(ENV(61)); /* not there */
+    irx_anchor_find_by_tcb(TCB(1));
+    irx_anchor_find_previous_used(tok);
+    CHECK(_irxanchr_host_refs() == before + 1,
+          "T10: the lookups keep none");
+
+    irx_anchor_free_slot(ENV(60));
+    irx_anchor_free_slot(ENV(60)); /* not there any more */
+    CHECK(_irxanchr_host_refs() == before + 1,
+          "T10: free_slot keeps none and drops none");
+
+    irx_anchor_release_handle(); /* the environment's own */
+    CHECK(_irxanchr_host_refs() == before, "T10: back to the start");
+#endif
+}
+
+/* ------------------------------------------------------------------ */
 /*  Main                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -396,14 +515,27 @@ int main(void)
 {
     printf("=== IRXANCHR Slot-Management-API tests (WP-I1a.3) ===\n");
 
+    /* The tests keep pointers into the table: hold it for the run. */
+    irxanchr_header_t *held;
+    if (irx_anchor_get_handle(&held) != IRX_ANCHOR_RC_OK)
+    {
+        printf("  FAIL: IRXANCHR cannot be loaded\n");
+        return 1;
+    }
+
     test_1_round_trip();
-    test_2_hwm_no_recycle();
+    test_2_unused_first_then_reuse();
     test_3_sentinel_integrity();
     test_4_token_monotonic();
     test_5_table_full();
     test_6_find_by_tcb();
     test_7_eyecatcher();
     test_8_is_tso_flag();
+    test_9_age_by_token();
+    test_10_references();
+
+    irx_anchor_table_reset();
+    irx_anchor_release_handle();
 
     printf("\n=== Results: passed=%d run=%d skipped=%d",
            tests_passed, tests_run, tests_skipped);

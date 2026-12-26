@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------ */
-/*  irx#svc.c — LOAD and DELETE by inline assembler (#298)            */
+/*  irx#svc.c — LOAD, DELETE and CS by inline assembler (#298, #217)  */
 /*                                                                    */
 /*  Replaces libc370's __load()/__delete().  LOAD uses EPLOC with     */
 /*  ERRET, so a missing module returns NULL instead of abending 806,  */
@@ -9,6 +9,9 @@
 /*                                                                    */
 /*  The labels in the LOAD below are file-scope in the assembler      */
 /*  output, so this file holds exactly one LOAD.                      */
+/*                                                                    */
+/*  The compare and swap needs no label: it branches relative to the  */
+/*  location counter.                                                 */
 /*                                                                    */
 /*  (c) 2026 mvslovers - REXX/370 Project                             */
 /* ------------------------------------------------------------------ */
@@ -76,7 +79,50 @@ int irx_svc_delete(const char *name)
     return rc;
 }
 
+int irx_svc_cas(uint32_t *mem, uint32_t *expect, uint32_t new_value)
+{
+    if (mem == 0 || expect == 0)
+    {
+        return -1;
+    }
+
+    uint32_t old = *expect;
+    int rc;
+
+    /* CS leaves the value found in its first register when the
+     * comparison fails.  BE skips the LA that marks the failure. */
+    __asm__ volatile("SLR\t%0,%0\n\t"
+                     "CS\t%1,%3,0(%2)\n\t"
+                     "BE\t*+8\n\t"
+                     "LA\t%0,1"
+                     : "=&d"(rc), "+d"(old)
+                     : "a"(mem), "d"(new_value)
+                     : "cc", "memory");
+
+    if (rc != 0)
+    {
+        *expect = old;
+    }
+    return rc;
+}
+
 #else
-/* The host has no LOAD; keep the translation unit non-empty. */
-typedef int irx_svc_host_unused;
+
+/* The host has no LOAD, only the compare and swap. */
+int irx_svc_cas(uint32_t *mem, uint32_t *expect, uint32_t new_value)
+{
+    if (mem == 0 || expect == 0)
+    {
+        return -1;
+    }
+
+    uint32_t old = __sync_val_compare_and_swap(mem, *expect, new_value);
+    if (old == *expect)
+    {
+        return 0;
+    }
+    *expect = old;
+    return 1;
+}
+
 #endif

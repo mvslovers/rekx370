@@ -52,7 +52,9 @@
 /*                       compat wrapper passes 0.                     */
 /*    out_envblock     - [OUT] newly allocated ENVBLOCK on success.   */
 /*    out_reason_code  - [OUT] detail code: 0=ok, 1=envblock alloc,  */
-/*                       2=parmblock alloc, 3=irxexte alloc.          */
+/*                       2=parmblock alloc, 3=irxexte alloc,          */
+/*                       21=a module could not be loaded,             */
+/*                       24=no free entry in IRXANCHR (62 in use).    */
 /*                                                                    */
 /*  Returns: 0 on success, 20 on error (out_reason_code set).        */
 /* ------------------------------------------------------------------ */
@@ -96,10 +98,12 @@ int irx_init_chekenvb(struct envblock *envblock,
                       int *out_reason_code) asm("IRXICHEK");
 
 /* ------------------------------------------------------------------ */
-/*  irx_init_term - 5-step IRXTERM C-core (WP-I1c.3)                 */
+/*  irx_init_term - IRXTERM C-core (WP-I1c.3)                        */
 /*                                                                    */
 /*  Reverses irx_init_initenvb: releases IRXEXTE, PARMBLOCK copy,    */
 /*  IRXANCHR slot, and ENVBLOCK itself, in reverse-allocation order.  */
+/*  It does not free the work block and SUBCOMTB: irxterm() does, and */
+/*  the IRXTERM load module calls that.                               */
 /*  For TSO-attached envs, rolls ECTENVBK back to the predecessor     */
 /*  TSO-attached env (or NULL), provided we still own the slot        */
 /*  (CON-14 / IRXPROBE Phase alpha). Non-TSO envs: ECTENVBK unchanged.*/

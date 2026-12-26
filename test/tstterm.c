@@ -16,6 +16,10 @@
 /*  T9: TSO single env — IRXTERM rolls ECTENVBK back to NULL          */
 /*  T10: TSO two-env stack — IRXTERM rolls ECTENVBK back to outer    */
 /*  T11: IRXTERM failure — ECTENVBK unchanged (AC-7)                  */
+/*  T12: second irxterm() for one environment — RC=20 (#340)          */
+/*  T13: full table — INITENVB RC=20, RSN=24, ECTENVBK unchanged      */
+/*  T14: TSO, slot reused — rollback goes by age, not by slot number  */
+/*  T15: references to IRXANCHR are given back (host)                 */
 /*                                                                    */
 /*  Cross-compile build:                                              */
 /*    gcc -I include -I contrib/lstring370-0.1.0-dev/include \        */
@@ -543,6 +547,216 @@ static void test_t11_failure_ectenvbk_unchanged(void)
 /*  main                                                               */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/*  T12: second irxterm() for one environment                          */
+/* ------------------------------------------------------------------ */
+
+static void test_t12_second_irxterm(void)
+{
+    struct envblock *held = NULL;
+    struct envblock *envblk = NULL;
+    int rc;
+
+    printf("\n--- T12: second irxterm() for one environment ---\n");
+
+    irx_anchor_table_reset();
+
+    /* held keeps the table loaded between the two calls. */
+    if (irxinit(NULL, &held) != 0 || irxinit(NULL, &envblk) != 0)
+    {
+        CHECK(0, "T12: two environments");
+        return;
+    }
+
+    rc = irxterm(envblk);
+    CHECK(rc == 0, "first irxterm returns 0");
+    rc = irxterm(envblk);
+    CHECK(rc == 20, "second irxterm returns 20");
+    CHECK(irxterm(held) == 0, "the other environment terminates");
+}
+
+/* ------------------------------------------------------------------ */
+/*  T13: full table                                                    */
+/* ------------------------------------------------------------------ */
+
+enum
+{
+    TABLE_ENVS = 62
+};
+
+static void test_t13_full_table(void)
+{
+    static struct envblock *env[TABLE_ENVS];
+    struct envblock *extra = NULL;
+    struct envblock *before = NULL;
+    struct parmblock pb;
+    int n = 0;
+    int reason = 0;
+    int rc;
+    int i;
+    int failed = 0;
+
+    printf("\n--- T13: full table ---\n");
+
+    irx_anchor_table_reset();
+    build_parmblock_with_tsofl(&pb, 1);
+
+    while (n < TABLE_ENVS &&
+           irx_init_initenvb(NULL, &pb, 0, &env[n], &reason) == 0)
+    {
+        n++;
+    }
+    CHECK(n == TABLE_ENVS, "62 environments fit");
+
+    if (slot_reachable_or_skip("T13: ECTENVBK"))
+    {
+        before = *ectenvbk_slot();
+    }
+    rc = irx_init_initenvb(NULL, &pb, 0, &extra, &reason);
+    CHECK(rc == 20, "the 63rd is rejected with RC 20");
+    CHECK(reason == 24, "reason code is 24");
+    CHECK(extra == NULL, "no ENVBLOCK is returned");
+    if (ectenvbk_slot() != NULL)
+    {
+        CHECK(*ectenvbk_slot() == before, "ECTENVBK is unchanged");
+    }
+
+    if (n > 0)
+    {
+        CHECK(irx_init_term(env[0], &reason) == 0, "one is terminated");
+        rc = irx_init_initenvb(NULL, &pb, 0, &env[0], &reason);
+        CHECK(rc == 0, "then a new one works");
+        if (rc != 0)
+        {
+            env[0] = NULL;
+        }
+    }
+
+    /* Newest first, so that each rollback finds its predecessor.
+     * env[0] is the newest. */
+    if (env[0] != NULL && irx_init_term(env[0], &reason) != 0)
+    {
+        failed++;
+    }
+    for (i = n - 1; i > 0; i--)
+    {
+        if (irx_init_term(env[i], &reason) != 0)
+        {
+            failed++;
+        }
+    }
+    CHECK(failed == 0, "every environment terminates");
+}
+
+/* ------------------------------------------------------------------ */
+/*  T14: rollback after a slot was used again                          */
+/* ------------------------------------------------------------------ */
+
+static void test_t14_rollback_after_reuse(void)
+{
+    static struct envblock *fill[TABLE_ENVS];
+    struct envblock *first = NULL;
+    struct envblock *older = NULL;
+    struct envblock *newer = NULL;
+    struct envblock *newest = NULL;
+    struct parmblock tso;
+    struct parmblock batch;
+    int n = 0;
+    int reason = 0;
+    int i;
+
+    printf("\n--- T14: rollback after slot reuse ---\n");
+
+    if (!slot_reachable_or_skip("T14"))
+    {
+        return;
+    }
+
+    irx_anchor_table_reset();
+    build_parmblock_with_tsofl(&tso, 1);
+    build_parmblock_with_tsofl(&batch, 0);
+    *ectenvbk_slot() = NULL;
+
+    /* first (slot 1), 60 fillers, older in the last slot. */
+    CHECK(irx_init_initenvb(NULL, &batch, 0, &first, &reason) == 0,
+          "non-TSO env in slot 1");
+    while (n < TABLE_ENVS - 2 &&
+           irx_init_initenvb(NULL, &batch, 0, &fill[n], &reason) == 0)
+    {
+        n++;
+    }
+    CHECK(irx_init_initenvb(NULL, &tso, 0, &older, &reason) == 0,
+          "TSO env in the last slot");
+#ifndef __MVS__
+    *ectenvbk_slot() = older;
+#endif
+
+    /* newer takes slot 1 again, below older. */
+    CHECK(irx_init_term(first, &reason) == 0, "slot 1 is freed");
+    CHECK(irx_init_initenvb(NULL, &tso, 0, &newer, &reason) == 0,
+          "TSO env in the reused slot 1");
+#ifndef __MVS__
+    *ectenvbk_slot() = newer;
+#endif
+
+    CHECK(irx_init_term(newer, &reason) == 0, "newer terminates");
+    CHECK(*ectenvbk_slot() == older,
+          "ECTENVBK rolls back to the older env in the higher slot");
+
+    /* The other way round: newest in slot 1, older above it. */
+    CHECK(irx_init_initenvb(NULL, &tso, 0, &newest, &reason) == 0,
+          "TSO env in slot 1 again");
+#ifndef __MVS__
+    *ectenvbk_slot() = newest;
+#endif
+    CHECK(irx_init_term(older, &reason) == 0,
+          "the older one terminates out of order");
+    CHECK(*ectenvbk_slot() == newest, "ECTENVBK stays on the newest");
+    CHECK(irx_init_term(newest, &reason) == 0, "newest terminates");
+    CHECK(*ectenvbk_slot() == NULL,
+          "no older TSO env is left: ECTENVBK is NULL");
+
+    for (i = n - 1; i >= 0; i--)
+    {
+        (void)irx_init_term(fill[i], &reason);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  T15: references to IRXANCHR (host)                                 */
+/* ------------------------------------------------------------------ */
+
+static void test_t15_references(void)
+{
+#ifndef __MVS__
+    struct envblock *a = NULL;
+    struct envblock *b = NULL;
+    struct envblock *found = NULL;
+    int reason = 0;
+    int refs;
+
+    printf("\n--- T15: references to IRXANCHR ---\n");
+
+    irx_anchor_table_reset();
+    refs = _irxanchr_host_refs();
+
+    CHECK(irxinit(NULL, &a) == 0 && irxinit(NULL, &b) == 0,
+          "two environments");
+    CHECK(_irxanchr_host_refs() == refs + 2,
+          "each environment holds one reference");
+
+    (void)irx_init_findenvb(&found, &reason);
+    (void)irx_init_chekenvb(a, &reason);
+    CHECK(_irxanchr_host_refs() == refs + 2,
+          "FINDENVB and CHEKENVB keep none");
+
+    CHECK(irxterm(a) == 0 && irxterm(b) == 0, "both terminate");
+    CHECK(_irxanchr_host_refs() == refs, "no reference is left");
+    CHECK(irxterm(a) == 20 && _irxanchr_host_refs() == refs,
+          "a rejected irxterm keeps none");
+#endif
+}
+
 int main(void)
 {
     printf("TSTTERM: IRXTERM C-Core\n");
@@ -558,6 +772,10 @@ int main(void)
     test_t9_tso_rollback_to_null();
     test_t10_tso_rollback_to_outer();
     test_t11_failure_ectenvbk_unchanged();
+    test_t12_second_irxterm();
+    test_t13_full_table();
+    test_t14_rollback_after_reuse();
+    test_t15_references();
 
     printf("\n--- Results ---\n");
     printf("  Run:    %d\n", tests_run);

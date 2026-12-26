@@ -4,6 +4,11 @@
 /*  Implements the cold-path walk and push/pop discipline described   */
 /*  in include/irxanchr.h. See CON-1 §6.1 for rationale.              */
 /*                                                                    */
+/*  Also the IRXANCHR registry: slot allocation with compare and      */
+/*  swap, reuse of freed slots, and the LOAD/DELETE pairing that      */
+/*  keeps the table alive as long as an environment uses it (#340,    */
+/*  #217).  The rules are in include/irxanchr.h.                      */
+/*                                                                    */
 /*  (c) 2026 mvslovers - REXX/370 Project                             */
 /* ------------------------------------------------------------------ */
 
@@ -12,9 +17,9 @@
 
 #include "irx.h"
 #include "irxanchr.h"
+#include "irxsvc.h"
 
 #ifdef __MVS__
-#include "irxsvc.h"
 
 /* Low-core / control-block offsets per IBM macros — see header.
  * Named after the IBM fields so reviewers can cross-check the walk
@@ -133,25 +138,6 @@ void anch_push(struct envblock *new_env)
 /*  Part 2: IRXANCHR Registry API (WP-I1a.3)                         */
 /* ================================================================== */
 
-/* Plain load+store helpers — safe on single-CPU MVS 3.8j because
- * there is no SMP and no SVC between the read and write in any
- * caller. The __cs / __uinc crent370 intrinsics exhibited incorrect
- * behaviour (new_val was treated as a pointer rather than a value),
- * so plain C is used on both platforms. */
-static uint32_t anchor_swap(uint32_t *mem, uint32_t new_val)
-{
-    uint32_t old = *mem;
-    *mem = new_val;
-    return old;
-}
-
-static uint32_t anchor_fetch_inc(uint32_t *mem)
-{
-    uint32_t old = *mem;
-    *mem = old + 1;
-    return old;
-}
-
 #ifdef __MVS__
 
 int irx_anchor_get_handle(irxanchr_header_t **out_anchor)
@@ -164,9 +150,11 @@ int irx_anchor_get_handle(irxanchr_header_t **out_anchor)
         return IRX_ANCHOR_RC_LOAD_FAIL;
     }
 
-    /* No matching DELETE — IRXTMPW holds the JPQ entry for the Step-TCB
-     * lifetime, so repeat LOADs just bump the use count against the
-     * existing CDE. */
+    /* Each LOAD raises the use count of the job pack entry, and the
+     * count ends in S906 at the 32768th LOAD that was never DELETEd
+     * (#340): every caller gives its reference back with
+     * irx_anchor_release_handle(), except the one an environment holds
+     * for its lifetime. */
     ptr = irx_svc_load("IRXANCHR");
     if (ptr == NULL)
     {
@@ -176,11 +164,17 @@ int irx_anchor_get_handle(irxanchr_header_t **out_anchor)
     hdr = (irxanchr_header_t *)ptr;
     if (memcmp(hdr->id, IRXANCHR_EYECATCHER, 8) != 0)
     {
+        (void)irx_svc_delete("IRXANCHR");
         return IRX_ANCHOR_RC_BAD_EYE;
     }
 
     *out_anchor = hdr;
     return IRX_ANCHOR_RC_OK;
+}
+
+void irx_anchor_release_handle(void)
+{
+    (void)irx_svc_delete("IRXANCHR");
 }
 
 #else /* !__MVS__ — cross-compile host simulation */
@@ -191,6 +185,7 @@ int irx_anchor_get_handle(irxanchr_header_t **out_anchor)
 static uint8_t _host_irxanchr[sizeof(irxanchr_header_t) +
                               IRXANCHR_TOTAL_SLOTS * 40];
 static int _host_irxanchr_ready = 0;
+static int _host_irxanchr_refs = 0;
 
 static void host_anchor_init(void)
 {
@@ -235,21 +230,106 @@ int irx_anchor_get_handle(irxanchr_header_t **out_anchor)
         return IRX_ANCHOR_RC_BAD_EYE;
     }
     *out_anchor = (irxanchr_header_t *)_host_irxanchr;
+    __sync_add_and_fetch(&_host_irxanchr_refs, 1);
     return IRX_ANCHOR_RC_OK;
+}
+
+void irx_anchor_release_handle(void)
+{
+    __sync_sub_and_fetch(&_host_irxanchr_refs, 1);
+}
+
+int _irxanchr_host_refs(void)
+{
+    return _host_irxanchr_refs;
 }
 
 #endif /* __MVS__ */
 
 /* ---- common registry functions ---- */
 
+static irxanchr_entry_t *anchor_slots(irxanchr_header_t *hdr)
+{
+    return (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
+}
+
+static int anchor_slot_live(const irxanchr_entry_t *slot)
+{
+    return slot->envblock_ptr != IRXANCHR_SLOT_FREE &&
+           slot->envblock_ptr != IRXANCHR_SLOT_SENTINEL;
+}
+
+/* Reserve a free slot for this task: FREE -> SENTINEL.  Every reader
+ * skips SENTINEL, so nobody sees the slot until it is published.  The
+ * two permanent sentinels are never FREE and so never claimed. */
+static int anchor_claim(irxanchr_entry_t *slot)
+{
+    uint32_t want = IRXANCHR_SLOT_FREE;
+
+    return irx_svc_cas(&slot->envblock_ptr, &want,
+                       IRXANCHR_SLOT_SENTINEL) == 0;
+}
+
+/* The next token of the address space; the first one is 1. */
+static uint32_t anchor_next_token(uint32_t *counter)
+{
+    uint32_t old = *counter;
+
+    while (irx_svc_cas(counter, &old, old + 1U) != 0)
+    {
+    }
+    return old + 1U;
+}
+
+/* *word = max(*word, value) */
+static void anchor_raise(uint32_t *word, uint32_t value)
+{
+    uint32_t old = *word;
+
+    while (old < value && irx_svc_cas(word, &old, value) != 0)
+    {
+    }
+}
+
+/* Claim a slot: first the ones never used, from USED up, then the freed
+ * ones below it.  Returns hdr->total when the table is full. */
+static uint32_t anchor_claim_any(irxanchr_header_t *hdr)
+{
+    irxanchr_entry_t *slots = anchor_slots(hdr);
+    uint32_t used = hdr->used;
+    uint32_t i;
+
+    if (used < 1)
+    {
+        used = 1;
+    }
+
+    for (i = used; i < hdr->total; i++)
+    {
+        if (anchor_claim(&slots[i]))
+        {
+            return i;
+        }
+    }
+
+    for (i = 1; i < used && i < hdr->total; i++)
+    {
+        if (anchor_claim(&slots[i]))
+        {
+            return i;
+        }
+    }
+
+    return hdr->total;
+}
+
 int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
                           uint32_t *out_token)
 {
     irxanchr_header_t *hdr;
-    irxanchr_entry_t *slots;
-    uint32_t *counter;
-    uint32_t ebptr;
-    uint32_t i, start;
+    irxanchr_entry_t *slot;
+    uint32_t reserved = IRXANCHR_SLOT_SENTINEL;
+    uint32_t i;
     int rc;
 
     /* NULL envblock is indistinguishable from SLOT_FREE (0x00000000). */
@@ -258,80 +338,56 @@ int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
         return IRX_ANCHOR_RC_LOAD_FAIL;
     }
 
+    /* On success this reference stays: it is the environment's hold on
+     * the table, given back by irx_init_term(). */
     rc = irx_anchor_get_handle(&hdr);
     if (rc != IRX_ANCHOR_RC_OK)
     {
         return rc;
     }
 
-    slots = (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
-    counter = (uint32_t *)(void *)hdr->reserved; /* token counter @ header+0x18 */
-    ebptr = (uint32_t)(unsigned long)envblock;
-
-    /* Append-only from USED — free slots below the high-watermark are
-     * never recycled (IBM-observed behaviour, CON-4 deviation register). */
-    start = hdr->used;
-    if (start < 1)
+    i = anchor_claim_any(hdr);
+    if (i >= hdr->total)
     {
-        start = 1;
+        irx_anchor_release_handle();
+        return IRX_ANCHOR_RC_FULL;
     }
+    slot = &anchor_slots(hdr)[i];
 
-    for (i = start; i < hdr->total; i++)
-    {
-        uint32_t old;
-
-        /* Skip permanent sentinels (0xFFFFFFFF) without touching them. */
-        if (slots[i].envblock_ptr == IRXANCHR_SLOT_SENTINEL)
-        {
-            continue;
-        }
-
-        /* Atomic claim: exchange SLOT_FREE → ebptr. If the slot was
-         * already taken, restore and advance. On single-CPU MVS 3.8j
-         * there are no SVCs between the two swaps, so the restore is safe. */
-        old = anchor_swap(&slots[i].envblock_ptr, ebptr);
-        if (old != IRXANCHR_SLOT_FREE)
-        {
-            anchor_swap(&slots[i].envblock_ptr, old);
-            continue;
-        }
-
-        /* Populate aux fields before bumping USED: a concurrent
-         * find_by_tcb scans 0..USED and must see a complete entry.
-         *
-         * flags=0x40000000 marks the slot as TSO-attached (verified
-         * IRXPROBE Phase α Case A1 vs A3, CON-14). Non-TSO envs leave
-         * flags=0x00000000 — slot occupancy is tracked via envblock_ptr,
-         * not via this bit. */
-        slots[i].token = anchor_fetch_inc(counter) + 1U;
-        slots[i].tcb_ptr = (uint32_t)(unsigned long)tcb;
-        slots[i].flags = is_tso ? IRXANCHR_FLAG_TSO_ATTACHED : 0U;
+    /* Fill the whole entry before the ENVBLOCK address is stored: in a
+     * reused slot a reader would otherwise see the new environment with
+     * the TCB of the previous owner.
+     *
+     * flags=0x40000000 marks the slot as TSO-attached (verified
+     * IRXPROBE Phase α Case A1 vs A3, CON-14). Non-TSO envs leave
+     * flags=0x00000000 — slot occupancy is tracked via envblock_ptr,
+     * not via this bit. */
+    /* token counter @ header+0x18 */
+    slot->token = anchor_next_token((uint32_t *)(void *)hdr->reserved);
+    slot->tcb_ptr = (uint32_t)(unsigned long)tcb;
+    slot->flags = is_tso ? IRXANCHR_FLAG_TSO_ATTACHED : 0U;
 #ifndef __MVS__
-        /* On the 64-bit cross-compile host, envblock_ptr truncates the
-         * pointer to 32 bits.  irx_init_findenvb needs to dereference
-         * the envblock to read the RENTRANT flag; stash the full host
-         * pointer in rsvd1[0..sizeof(void*)-1] so it can recover it.
-         * rsvd1 is undefined-use reserved space — this is the only
-         * writer and is harmless on any field reset (table_reset clears
-         * all slots, including rsvd1). */
-        {
-            void *full_ptr = envblock;
-            memcpy(slots[i].rsvd1, &full_ptr, sizeof(void *));
-        }
+    /* On the 64-bit cross-compile host, envblock_ptr truncates the
+     * pointer to 32 bits.  irx_init_findenvb needs to dereference
+     * the envblock to read the RENTRANT flag; stash the full host
+     * pointer in rsvd1[0..sizeof(void*)-1] so it can recover it.
+     * rsvd1 is undefined-use reserved space — this is the only
+     * writer and is harmless on any field reset (table_reset clears
+     * all slots, including rsvd1). */
+    {
+        void *full_ptr = envblock;
+        memcpy(slot->rsvd1, &full_ptr, sizeof(void *));
+    }
 #endif
 
-        /* USED = max(USED, i+1). Plain store is safe: no SVCs exist
-         * between the claim CS and here on single-CPU MVS 3.8j. */
-        if (hdr->used < i + 1)
-        {
-            hdr->used = i + 1;
-        }
+    anchor_raise(&hdr->used, i + 1U);
+    *out_token = slot->token;
 
-        *out_token = slots[i].token;
-        return IRX_ANCHOR_RC_OK;
-    }
-
-    return IRX_ANCHOR_RC_FULL;
+    /* Publish.  CS rather than a store, so that the compiler cannot
+     * move it ahead of the fields above. */
+    (void)irx_svc_cas(&slot->envblock_ptr, &reserved,
+                      (uint32_t)(unsigned long)envblock);
+    return IRX_ANCHOR_RC_OK;
 }
 
 int irx_anchor_free_slot(void *envblock)
@@ -340,6 +396,7 @@ int irx_anchor_free_slot(void *envblock)
     irxanchr_entry_t *slots;
     uint32_t ebptr;
     uint32_t i;
+    int rc = IRX_ANCHOR_RC_NOT_FOUND;
 
     if (envblock == NULL ||
         (uint32_t)(unsigned long)envblock == IRXANCHR_SLOT_SENTINEL)
@@ -352,27 +409,32 @@ int irx_anchor_free_slot(void *envblock)
         return IRX_ANCHOR_RC_NOT_FOUND;
     }
 
-    slots = (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
+    slots = anchor_slots(hdr);
     ebptr = (uint32_t)(unsigned long)envblock;
 
     for (i = 0; i < hdr->used; i++)
     {
-        if (slots[i].envblock_ptr == ebptr)
+        uint32_t want = ebptr;
+
+        /* Token, tcb_ptr and flags stay, for post-mortem debugging. */
+        if (slots[i].envblock_ptr == ebptr &&
+            irx_svc_cas(&slots[i].envblock_ptr, &want,
+                        IRXANCHR_SLOT_FREE) == 0)
         {
-            /* Single aligned store — atomic on S/370. Leave token,
-             * tcb_ptr, and flags intact for post-mortem debugging. */
-            slots[i].envblock_ptr = IRXANCHR_SLOT_FREE;
-            return IRX_ANCHOR_RC_OK;
+            rc = IRX_ANCHOR_RC_OK;
+            break;
         }
     }
 
-    return IRX_ANCHOR_RC_NOT_FOUND;
+    irx_anchor_release_handle();
+    return rc;
 }
 
 irxanchr_entry_t *irx_anchor_find_by_envblock(void *envblock)
 {
     irxanchr_header_t *hdr;
     irxanchr_entry_t *slots;
+    irxanchr_entry_t *found = NULL;
     uint32_t ebptr;
     uint32_t i;
 
@@ -387,18 +449,20 @@ irxanchr_entry_t *irx_anchor_find_by_envblock(void *envblock)
         return NULL;
     }
 
-    slots = (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
+    slots = anchor_slots(hdr);
     ebptr = (uint32_t)(unsigned long)envblock;
 
     for (i = 0; i < hdr->used; i++)
     {
         if (slots[i].envblock_ptr == ebptr)
         {
-            return &slots[i];
+            found = &slots[i];
+            break;
         }
     }
 
-    return NULL;
+    irx_anchor_release_handle();
+    return found;
 }
 
 irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb)
@@ -419,13 +483,12 @@ irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb)
         return NULL;
     }
 
-    slots = (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
+    slots = anchor_slots(hdr);
     tcbptr = (uint32_t)(unsigned long)tcb;
 
     for (i = 0; i < hdr->used; i++)
     {
-        if (slots[i].envblock_ptr == IRXANCHR_SLOT_FREE ||
-            slots[i].envblock_ptr == IRXANCHR_SLOT_SENTINEL)
+        if (!anchor_slot_live(&slots[i]))
         {
             continue;
         }
@@ -438,33 +501,27 @@ irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb)
         }
     }
 
+    irx_anchor_release_handle();
     return best;
 }
 
-irxanchr_entry_t *irx_anchor_find_previous_used(const irxanchr_entry_t *current_slot)
+irxanchr_entry_t *irx_anchor_find_previous_used(uint32_t token)
 {
     irxanchr_header_t *hdr;
     irxanchr_entry_t *slots;
-    int i;
-
-    if (current_slot == NULL)
-    {
-        return NULL;
-    }
+    irxanchr_entry_t *best = NULL;
+    uint32_t i;
 
     if (irx_anchor_get_handle(&hdr) != IRX_ANCHOR_RC_OK)
     {
         return NULL;
     }
 
-    slots = (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
+    slots = anchor_slots(hdr);
 
-    /* Walk backwards from the slot before current_slot. */
-    i = (int)(current_slot - slots) - 1;
-    for (; i >= 0; i--)
+    for (i = 0; i < hdr->used; i++)
     {
-        if (slots[i].envblock_ptr == IRXANCHR_SLOT_FREE ||
-            slots[i].envblock_ptr == IRXANCHR_SLOT_SENTINEL)
+        if (!anchor_slot_live(&slots[i]))
         {
             continue;
         }
@@ -472,10 +529,15 @@ irxanchr_entry_t *irx_anchor_find_previous_used(const irxanchr_entry_t *current_
         {
             continue; /* non-TSO env never wrote ECTENVBK */
         }
-        return &slots[i];
+        if (slots[i].token < token &&
+            (best == NULL || slots[i].token > best->token))
+        {
+            best = &slots[i];
+        }
     }
 
-    return NULL;
+    irx_anchor_release_handle();
+    return best;
 }
 
 void irx_anchor_table_reset(void)
@@ -507,4 +569,6 @@ void irx_anchor_table_reset(void)
 
     slots[0].envblock_ptr = IRXANCHR_SLOT_SENTINEL; /* permanent sentinel */
     slots[2].envblock_ptr = IRXANCHR_SLOT_SENTINEL; /* permanent sentinel */
+
+    irx_anchor_release_handle();
 }

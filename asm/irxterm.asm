@@ -3,10 +3,11 @@
 *  IRXTERM - HLASM entry-point wrapper for the IRXTERM Programming
 *            Service (SC28-1883-0 sec.15).
 *
-*  Delegates to the C-core irx_init_term (asm() alias IRXITERM,
-*  CON-4) which performs the 5-step teardown: validate eye-catcher,
-*  IRXANCHR slot lookup, free IRXEXTE/PARMBLOCK, release slot, roll
-*  ECTENVBK back to predecessor for TSO envs, and free the ENVBLOCK.
+*  Delegates to irxterm() (asm() alias IRXTERMC), the full teardown:
+*  check the environment against IRXANCHR, free the work block and
+*  SUBCOMTB, then irx_init_term() frees IRXEXTE and PARMBLOCK,
+*  releases the slot, rolls ECTENVBK back to the predecessor for TSO
+*  envs and frees the ENVBLOCK.
 *
 *  Calling convention (per SC28-1883-0):
 *
@@ -85,24 +86,20 @@ IRXTERM  CSECT
          LA    R0,WPOOL            R0 = start of stack pool
          ST    R0,WDNAB            DSANAB   = WPOOL
 *
-*  --- build C-call plist for IRXITERM -----------------------------
+*  --- build C-call plist for IRXTERMC -----------------------------
 *
-*    irx_init_term(envblock, &reason_code)
+*    irxterm(envblock)
 *
-*  PDPCLIB convention: IN ENVBLOCK pointer goes directly in plist
-*  slot 0 (value, not pointer-to-pointer); OUT reason takes the
-*  address of the local WREASON cell.
+*  PDPCLIB convention: the IN ENVBLOCK pointer goes directly in
+*  plist slot 0 (value, not pointer-to-pointer).
 *
          ST    R10,WCPLIST+0       envblock value
-         LA    R2,WREASON
-         ST    R2,WCPLIST+4
 *
          LA    R1,WCPLIST
-         L     R15,=V(IRXITERM)
+         L     R15,=V(IRXTERMC)
          BALR  R14,R15
 *
-*  R15 = RC; *WREASON now holds the reason code. We discard the
-*  reason -- IBM IRXTERM has no caller-visible reason slot, R15 is
+*  R15 = RC.  IBM IRXTERM has no caller-visible reason slot, R15 is
 *  the only output channel.
 *
          LR    R3,R15              R3 = RC (preserved through teardown)
@@ -171,8 +168,7 @@ WDR12    DS    F                   +68 caller R12
 WDLWA    DS    F                   +72 DSALWA  (must be 0)
 WDNAB    DS    F                   +76 DSANAB  (must point to WPOOL)
 *  Wrapper-local storage (after the PDP-DSA proper).
-WCPLIST  DS    2F                  C-call plist for IRXITERM
-WREASON  DS    F                   reason-code OUT cell (discarded)
+WCPLIST  DS    1F                  C-call plist for IRXTERMC
 *  Stack pool for nested c2asm370 PDPPRLG frames.  IRXTERM's own path
 *  is shallow (env teardown), but all four VLIST wrappers carry one
 *  uniform 64 KB pool (WP-VLIST-WPOOL): it costs only transient GETMAIN
