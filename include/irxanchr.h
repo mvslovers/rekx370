@@ -62,6 +62,36 @@
 /*  (FREE -> SENTINEL, which every reader skips), filled, and then    */
 /*  published by storing the ENVBLOCK address last.                   */
 /*                                                                    */
+/*  A task that ends without IRXTERM leaves its entry behind (#341).  */
+/*  That is not the same as a dead environment: under TSO an          */
+/*  environment in subpool 78 survives the command that created it    */
+/*  and is found by the next one.  So nothing is removed early:       */
+/*                                                                    */
+/*    - Each entry has an ENQ, held by the task that created it       */
+/*      (QNAME IRXANCHR, RNAME table address and token, SCOPE=STEP).  */
+/*      The system releases it when that task ends or abends.  The    */
+/*      TCB address is no such sign: the next task often gets the     */
+/*      same one.                                                     */
+/*    - By TCB address only the caller's own environment is used:     */
+/*      address equal and ENQ held by the caller                      */
+/*      (irx_anchor_is_own).                                          */
+/*    - A slot is taken over only when the table is full: the oldest  */
+/*      entry whose ENQ is free, never the one ECTENVBK points to.    */
+/*    - An entry with the ENVBLOCK address of a new environment is    */
+/*      removed: the storage was free.                                */
+/*                                                                    */
+/*  Known limits:                                                     */
+/*    - On a full table a TSO environment whose storage is still      */
+/*      valid can lose its slot, when it is the oldest one without a  */
+/*      living task.  Its IRXTERM then ends with RC 20.  The other    */
+/*      choice would be to reject the new IRXINIT.                    */
+/*    - The TSO paths (FINDENVB by ECTENVBK and its search for any    */
+/*      TSO environment, the ECTENVBK rollback of IRXTERM) still read */
+/*      environments of ended tasks.  Right under a TMP that shares   */
+/*      subpool 78, not safe for storage that went with the task.     */
+/*    - When another task terminates an environment, the ENQ of the   */
+/*      creating task stays until that task ends.                     */
+/*                                                                    */
 /*  How long the table lives: every environment holds one LOAD of     */
 /*  IRXANCHR, from IRXINIT to the end of IRXTERM, and every other     */
 /*  access gives its own LOAD back.  The table therefore exists       */
@@ -134,6 +164,11 @@ void anch_push(struct envblock *new_env) asm("ANCHPUSH");
  * Phase α Case A1 vs A3 (CON-14). */
 #define IRXANCHR_FLAG_TSO_ATTACHED ((uint32_t)0x40000000U)
 
+/* Value of rsvd2 when the creating task holds the ENQ of the entry
+ * (#341).  0: the ENQ was not obtained, and the slot is never taken
+ * over. */
+#define IRXANCHR_ENQ_HELD ((uint32_t)1U)
+
 /* ================================================================== */
 /*  Part 2: IRXANCHR Registry — Structs                               */
 /* ================================================================== */
@@ -168,7 +203,7 @@ typedef struct
     uint32_t anchor_hint;  /* +0x18  opaque hint for fast slot re-find        */
     uint32_t tcb_ptr;      /* +0x1C  TCB address at alloc time                */
     uint32_t flags;        /* +0x20  IRXANCHR_FLAG_TSO_ATTACHED for TSO envs  */
-    uint32_t rsvd2;        /* +0x24  reserved                                 */
+    uint32_t rsvd2;        /* +0x24  IRXANCHR_ENQ_HELD or 0 (rexx370 usage)   */
 } irxanchr_entry_t;
 
 /* The whole table: the header, then the slots. */
@@ -207,7 +242,10 @@ typedef char irxanchr_table_slots_ofs_[(offsetof(irxanchr_table_t, slots) == 32)
 /*  Implementation in WP-I1a.3 (src/irx#anch.c).                     */
 /* ================================================================== */
 
-/* Claim a free slot; sets envblock_ptr, token, tcb_ptr, flags.
+/* Claim a free slot; sets envblock_ptr, token, tcb_ptr, flags, rsvd2,
+ * and takes the ENQ of the entry.  An entry with the same envblock is
+ * removed first, and with a full table the slot of an ended task is
+ * taken over (see above).
  * On success the caller keeps one reference to the table (the hold of
  * the environment): give it back with irx_anchor_release_handle().
  * is_tso=1 sets flags=IRXANCHR_FLAG_TSO_ATTACHED (TSO env); is_tso=0
@@ -217,7 +255,8 @@ typedef char irxanchr_table_slots_ofs_[(offsetof(irxanchr_table_t, slots) == 32)
 int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
                           uint32_t *out_token) asm("ANCHALOC");
 
-/* Release the slot for envblock (sets envblock_ptr = IRXANCHR_SLOT_FREE).
+/* Release the slot for envblock (sets envblock_ptr = IRXANCHR_SLOT_FREE)
+ * and the ENQ of the entry.
  * USED remains at high-watermark (never decremented).  Does not give up
  * the environment's hold on the table.
  * Returns 0 on success, non-zero if not found. */
@@ -229,6 +268,13 @@ int irx_anchor_free_slot(void *envblock) asm("ANCHFREE");
  * (irx_anchor_get_handle), holds the table. */
 irxanchr_entry_t *irx_anchor_find_by_envblock(void *envblock) asm("ANCHFENV");
 irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb) asm("ANCHFTCB");
+
+/* Non-zero when slot belongs to the calling task, whose TCB address is
+ * tcb: the only case in which an environment found by TCB address may be
+ * used.  The caller holds the table (hdr). */
+int irx_anchor_is_own(const irxanchr_header_t *hdr,
+                      const irxanchr_entry_t *slot,
+                      uint32_t tcb) asm("ANCHOWN");
 
 /* The environment published in slot, NULL when the slot is free or only
  * reserved.  Another task may free and claim the slot at any time: this

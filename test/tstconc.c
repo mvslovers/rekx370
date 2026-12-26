@@ -40,6 +40,7 @@
 
 #include "irx.h"
 #include "irxanchr.h"
+#include "irxholds.h"
 #include "irxmod.h"
 #include "irxsvc.h"
 
@@ -205,11 +206,9 @@ static int table_churn(void *arg1, void *arg2)
 /*  IRXTERM from another task                                        */
 /* ---------------------------------------------------------------- */
 
-/* IRXANCHR and the replaceable routines an IRXINIT LOADs. */
 enum
 {
-    MODULES = 5,
-    MAX_HOLDS = 100
+    MODULES = IRXHOLDS_MODULES
 };
 
 struct foreign
@@ -226,55 +225,6 @@ struct foreign
     int say_rc;
     int term_y_rc;
 };
-
-/* The LOADs of name this task holds: DELETE until it is refused, then
- * take them again.  The main task holds the module all along, so it
- * stays where it is. */
-static int holds(const char *name)
-{
-    int n = 0;
-    int i;
-
-    while (n < MAX_HOLDS && irx_svc_delete(name) == 0)
-    {
-        n++;
-    }
-    for (i = 0; i < n; i++)
-    {
-        (void)irx_svc_load(name);
-    }
-    return n;
-}
-
-static void add_name(struct foreign *f, const unsigned char slot[8])
-{
-    int n = 8;
-
-    while (n > 0 && slot[n - 1] == ' ')
-    {
-        n--;
-    }
-    if (n > 0)
-    {
-        memcpy(f->name[f->names], slot, (size_t)n);
-        f->name[f->names][n] = '\0';
-        f->names++;
-    }
-}
-
-/* What IRXINIT LOADed for env, from its own MODNAMET. */
-static void module_names(struct foreign *f, const struct envblock *env)
-{
-    const struct parmblock *pb = env->envblock_parmblock;
-    const struct modnamet *mnt = pb->parmblock_modnamet;
-
-    strcpy(f->name[0], "IRXANCHR");
-    f->names = 1;
-    add_name(f, mnt->modnamet_iorout);
-    add_name(f, mnt->modnamet_exrout);
-    add_name(f, mnt->modnamet_idrout);
-    add_name(f, mnt->modnamet_msgidrt);
-}
 
 static int foreign_task(void *arg1, void *arg2)
 {
@@ -294,12 +244,12 @@ static int foreign_task(void *arg1, void *arg2)
     }
     for (i = 0; i < f->names; i++)
     {
-        f->before[i] = holds(f->name[i]);
+        f->before[i] = irxholds(f->name[i]);
     }
     f->term_x_rc = irxmod_term(&mods, f->x);
     for (i = 0; i < f->names; i++)
     {
-        f->after[i] = holds(f->name[i]);
+        f->after[i] = irxholds(f->name[i]);
     }
 
     f->found_y = irxmod_init_call(&mods, "FINDENVB", &found, &reason) == 0 &&
@@ -309,7 +259,7 @@ static int foreign_task(void *arg1, void *arg2)
     f->term_y_rc = irxmod_term(&mods, y);
     for (i = 0; i < f->names; i++)
     {
-        f->left[i] = holds(f->name[i]);
+        f->left[i] = irxholds(f->name[i]);
     }
     return 0;
 }
@@ -332,7 +282,7 @@ static void foreign_term(void)
         CHECK(0, "foreign: environment X in the main task");
         return;
     }
-    module_names(&f, f.x);
+    f.names = irxholds_names(f.name, f.x);
     for (i = 0; i < f.names; i++)
     {
         (void)irx_svc_load(f.name[i]);

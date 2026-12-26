@@ -15,6 +15,12 @@
 /*       go by token                                                   */
 /*   10. Every call gives its reference to the table back; an          */
 /*       allocated environment keeps one (host)                        */
+/*   11. A full table takes over the slots of ended tasks, oldest      */
+/*       first, never the one in ECTENVBK or without ENQ (#341, host)  */
+/*   12. A new environment at the address of a dead one replaces its   */
+/*       entry (host)                                                  */
+/*   13. An entry found by TCB address is used only by the task that   */
+/*       created it (host)                                             */
 /*                                                                    */
 /*  Cross-compile build:                                              */
 /*    gcc -I include -I contrib/lstring370-0.1.0-dev/include \        */
@@ -33,6 +39,7 @@
 #include <string.h>
 
 #include "irxanchr.h"
+#include "irxsvc.h"
 
 /* Required by irx#anch.c host simulation (ectenvbk_slot). */
 void *_simulated_ectenvbk = NULL;
@@ -519,6 +526,163 @@ static void test_10_references(void)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Tests 11-13: entries of ended tasks (#341, host)                   */
+/*                                                                     */
+/*  The host simulates the ENQ, so a test can say which task calls and */
+/*  end a task.  On MVS TSTDEAD does this with real subtasks.          */
+/* ------------------------------------------------------------------ */
+
+#ifndef __MVS__
+static int listed(int n)
+{
+    return irx_anchor_find_by_envblock(ENV(n)) != NULL;
+}
+
+/* Allocate ENV(n) in the name of task. */
+static int alloc_in(uint32_t task, int n)
+{
+    uint32_t tok = 0;
+    int rc;
+
+    _irxsvc_host_set_task(task);
+    rc = irx_anchor_alloc_slot(ENV(n), TCB(task), 0, &tok);
+    _irxsvc_host_set_task(1);
+    return rc;
+}
+
+/* An empty table and nobody holding a name: a reset hands out the same
+ * tokens, and so the same names, again. */
+static void fresh_table(void)
+{
+    uint32_t task;
+
+    for (task = 1; task <= 3; task++)
+    {
+        _irxsvc_host_end_task(task);
+    }
+    irx_anchor_table_reset();
+}
+
+/* Two entries of task 2, one of task 3, the rest of task 1. */
+static int fill_table(void)
+{
+    int filled = 0;
+    int i;
+
+    fresh_table();
+    filled += alloc_in(2, 60) == IRX_ANCHOR_RC_OK;
+    filled += alloc_in(2, 61) == IRX_ANCHOR_RC_OK;
+    filled += alloc_in(3, 62) == IRX_ANCHOR_RC_OK;
+    for (i = 3; i < 62; i++)
+    {
+        filled += alloc_in(1, 100 + i) == IRX_ANCHOR_RC_OK;
+    }
+    return filled;
+}
+#endif
+
+static void test_11_reclaim(void)
+{
+#ifndef __MVS__
+    irxanchr_entry_t *slot;
+
+    printf("--- Test 11: a full table takes over ended tasks' slots\n");
+    CHECK(fill_table() == 62, "T11: table full");
+    CHECK(alloc_in(1, 200) == IRX_ANCHOR_RC_FULL,
+          "T11: all tasks living: RC=FULL");
+    CHECK(listed(60) && listed(61) && listed(62),
+          "T11: nothing was removed");
+
+    _irxsvc_host_end_task(2);
+    CHECK(listed(60) && listed(61),
+          "T11: an ended task's entries stay while there is room to wait");
+    CHECK(alloc_in(1, 200) == IRX_ANCHOR_RC_OK && !listed(60) && listed(61),
+          "T11: the oldest one goes first");
+    CHECK(alloc_in(1, 201) == IRX_ANCHOR_RC_OK && !listed(61) && listed(62),
+          "T11: then the next; the living task keeps its slot");
+    CHECK(alloc_in(1, 202) == IRX_ANCHOR_RC_FULL,
+          "T11: no dead one left: RC=FULL");
+
+    _irxsvc_host_end_task(3);
+    _simulated_ectenvbk = ENV(62);
+    CHECK(alloc_in(1, 202) == IRX_ANCHOR_RC_FULL && listed(62),
+          "T11: the entry ECTENVBK points to is never taken");
+    _simulated_ectenvbk = NULL;
+    CHECK(alloc_in(1, 202) == IRX_ANCHOR_RC_OK && !listed(62),
+          "T11: without that it is taken");
+
+    /* An entry whose ENQ was never held says nothing about its task. */
+    CHECK(fill_table() == 62, "T11: table full again");
+    _irxsvc_host_end_task(3);
+    slot = irx_anchor_find_by_envblock(ENV(62));
+    if (slot != NULL)
+    {
+        slot->rsvd2 = 0;
+    }
+    CHECK(alloc_in(1, 200) == IRX_ANCHOR_RC_FULL && listed(62),
+          "T11: an entry without ENQ is never taken");
+    _irxsvc_host_end_task(2);
+#endif
+}
+
+static void test_12_same_address(void)
+{
+#ifndef __MVS__
+    irxanchr_entry_t *e;
+    irxanchr_entry_t *slots;
+    int entries = 0;
+    int i;
+
+    printf("--- Test 12: a new environment at the address of a dead one\n");
+    fresh_table();
+    alloc_in(2, 70);
+    _irxsvc_host_end_task(2);
+    CHECK(alloc_in(1, 70) == IRX_ANCHOR_RC_OK, "T12: alloc returns OK");
+
+    slots = get_slots();
+    for (i = 0; slots != NULL && i < IRXANCHR_TOTAL_SLOTS; i++)
+    {
+        entries += slots[i].envblock_ptr == (uint32_t)(unsigned long)ENV(70);
+    }
+    CHECK(entries == 1, "T12: the address is in the table once");
+    e = irx_anchor_find_by_envblock(ENV(70));
+    CHECK(e != NULL && e->token == 2, "T12: and it is the new entry");
+    irx_anchor_free_slot(ENV(70));
+    CHECK(!listed(70), "T12: freeing it leaves none behind");
+#endif
+}
+
+static void test_13_own_entry(void)
+{
+#ifndef __MVS__
+    irxanchr_header_t *hdr = NULL;
+    irxanchr_entry_t *e;
+
+    printf("--- Test 13: a TCB address is not a task\n");
+    fresh_table();
+    irx_anchor_get_handle(&hdr);
+    irx_anchor_release_handle(); /* main() keeps the table */
+    alloc_in(2, 80);
+
+    _irxsvc_host_set_task(2);
+    e = irx_anchor_find_by_tcb(TCB(2));
+    CHECK(e != NULL, "T13: a task finds its own environment");
+    _irxsvc_host_set_task(1);
+    CHECK(irx_anchor_find_by_tcb(TCB(2)) == NULL,
+          "T13: another task at that TCB address does not");
+    _irxsvc_host_end_task(2);
+    _irxsvc_host_set_task(2);
+    CHECK(irx_anchor_find_by_tcb(TCB(2)) == NULL,
+          "T13: not even with the same task number again");
+    _irxsvc_host_set_task(1);
+    e = irx_anchor_find_by_envblock(ENV(80));
+    CHECK(e != NULL && !irx_anchor_is_own(hdr, e,
+                                          (uint32_t)(unsigned long)TCB(2)),
+          "T13: the entry itself is still there, and not ours");
+#endif
+}
+
+/* ------------------------------------------------------------------ */
 /*  Main                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -544,6 +708,9 @@ int main(void)
     test_8_is_tso_flag();
     test_9_age_by_token();
     test_10_references();
+    test_11_reclaim();
+    test_12_same_address();
+    test_13_own_entry();
 
     irx_anchor_table_reset();
     irx_anchor_release_handle();

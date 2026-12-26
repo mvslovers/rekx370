@@ -7,7 +7,8 @@
 /*  Also the IRXANCHR registry: slot allocation with compare and      */
 /*  swap, reuse of freed slots, and the LOAD/DELETE pairing that      */
 /*  keeps the table alive as long as an environment uses it (#340,    */
-/*  #217).  The rules are in include/irxanchr.h.                      */
+/*  #217), and the ENQ that tells whether the task of an entry is     */
+/*  still there (#341).  The rules are in include/irxanchr.h.         */
 /*                                                                    */
 /*  (c) 2026 mvslovers - REXX/370 Project                             */
 /* ------------------------------------------------------------------ */
@@ -182,7 +183,7 @@ void irx_anchor_release_handle(void)
 /* Static table mirroring asm/irxanchr.asm for cross-compile testing.
  * Initialised once by irx_anchor_get_handle(). Exposed via
  * _irxanchr_host_buf() so tests can inspect or corrupt the buffer. */
-static irxanchr_table_t _host_irxanchr;
+static irxanchr_table_t _host_irxanchr __attribute__((aligned(8)));
 
 static int _host_irxanchr_ready = 0;
 static int _host_irxanchr_refs = 0;
@@ -303,6 +304,123 @@ static void anchor_raise(uint32_t *word, uint32_t value)
     }
 }
 
+/* The ENQ name of an environment: the table and its token. */
+static void anchor_rname(const irxanchr_header_t *hdr, uint32_t token,
+                         uint32_t rname[2])
+{
+    rname[0] = (uint32_t)(unsigned long)hdr;
+    rname[1] = token;
+}
+
+/* Change envblock_ptr from ebptr to next, if the slot still holds the
+ * environment with this token.  The token stays. */
+static int anchor_swap(irxanchr_entry_t *slot, uint32_t ebptr,
+                       uint32_t token, uint32_t next)
+{
+    uint32_t expect[2];
+    uint32_t value[2];
+
+    expect[0] = ebptr;
+    expect[1] = token;
+    value[0] = next;
+    value[1] = token;
+    return irx_svc_cds(&slot->envblock_ptr, expect, value) == 0;
+}
+
+/* Published -> FREE, and give up the ENQ.  Without effect on the ENQ
+ * when another task holds it: that one goes with its task. */
+static int anchor_vacate(irxanchr_header_t *hdr, irxanchr_entry_t *slot,
+                         uint32_t ebptr)
+{
+    uint32_t token = *(const volatile uint32_t *)&slot->token;
+    uint32_t rname[2];
+
+    if (!anchor_swap(slot, ebptr, token, IRXANCHR_SLOT_FREE))
+    {
+        return 0;
+    }
+    anchor_rname(hdr, token, rname);
+    irx_svc_deq(rname);
+    return 1;
+}
+
+/* GETMAIN has just given out the storage at ebptr, so an entry that
+ * still names it belongs to an environment that is gone.  Left alone it
+ * would be found for the new one. */
+static void anchor_drop_address(irxanchr_header_t *hdr, uint32_t ebptr)
+{
+    irxanchr_entry_t *slots = anchor_slots(hdr);
+    uint32_t i;
+
+    for (i = 0; i < hdr->used; i++)
+    {
+        if (slots[i].envblock_ptr == ebptr)
+        {
+            (void)anchor_vacate(hdr, &slots[i], ebptr);
+        }
+    }
+}
+
+/* The table is full: take over the slot of the oldest environment whose
+ * task has ended, but never the one ECTENVBK points to.  Returns the
+ * slot, then reserved, or hdr->total when there is none.  The storage of
+ * that environment is not read and not freed. */
+static uint32_t anchor_reclaim(irxanchr_header_t *hdr)
+{
+    irxanchr_entry_t *slots = anchor_slots(hdr);
+    struct envblock **ect_slot = ectenvbk_slot();
+    uint32_t anchored = IRXANCHR_SLOT_FREE;
+    uint32_t tried = 0; /* tokens up to this one have been looked at */
+
+    if (ect_slot != NULL)
+    {
+        anchored = (uint32_t)(unsigned long)*ect_slot;
+    }
+
+    for (;;)
+    {
+        uint32_t oldest = hdr->total;
+        uint32_t oldest_token = 0;
+        uint32_t oldest_eb = 0;
+        uint32_t rname[2];
+        uint32_t i;
+
+        for (i = 0; i < hdr->used; i++)
+        {
+            const volatile irxanchr_entry_t *slot = &slots[i];
+            uint32_t ebptr = slot->envblock_ptr;
+            uint32_t token = slot->token;
+
+            if (ebptr == IRXANCHR_SLOT_FREE ||
+                ebptr == IRXANCHR_SLOT_SENTINEL || ebptr == anchored ||
+                slot->rsvd2 != IRXANCHR_ENQ_HELD || token <= tried)
+            {
+                continue;
+            }
+            if (oldest == hdr->total || token < oldest_token)
+            {
+                oldest = i;
+                oldest_token = token;
+                oldest_eb = ebptr;
+            }
+        }
+        if (oldest == hdr->total)
+        {
+            return hdr->total;
+        }
+        tried = oldest_token;
+
+        /* The CDS fails when the slot changed hands since it was read. */
+        anchor_rname(hdr, oldest_token, rname);
+        if (irx_svc_enq_test(rname) == IRX_SVC_ENQ_OK &&
+            anchor_swap(&slots[oldest], oldest_eb, oldest_token,
+                        IRXANCHR_SLOT_SENTINEL))
+        {
+            return oldest;
+        }
+    }
+}
+
 /* Claim a slot: first the ones never used, from USED up, then the freed
  * ones below it.  Returns hdr->total when the table is full.  The scan is
  * no snapshot: a slot freed behind it while another task takes the last
@@ -344,6 +462,7 @@ int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
     irxanchr_header_t *hdr;
     irxanchr_entry_t *slot;
     uint32_t reserved = IRXANCHR_SLOT_SENTINEL;
+    uint32_t rname[2];
     uint32_t i;
     int rc;
 
@@ -361,7 +480,13 @@ int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
         return rc;
     }
 
+    anchor_drop_address(hdr, (uint32_t)(unsigned long)envblock);
+
     i = anchor_claim_any(hdr);
+    if (i >= hdr->total)
+    {
+        i = anchor_reclaim(hdr);
+    }
     if (i >= hdr->total)
     {
         irx_anchor_release_handle();
@@ -381,6 +506,15 @@ int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
     slot->token = anchor_next_token((uint32_t *)(void *)hdr->reserved);
     slot->tcb_ptr = (uint32_t)(unsigned long)tcb;
     slot->flags = is_tso ? IRXANCHR_FLAG_TSO_ATTACHED : 0U;
+
+    /* The sign of life of this task, held before the entry is published.
+     * MINE happens after irx_anchor_table_reset() handed out a token
+     * again.  Without the ENQ the slot is never taken over. */
+    anchor_rname(hdr, slot->token, rname);
+    rc = irx_svc_enq(rname);
+    slot->rsvd2 = (rc == IRX_SVC_ENQ_OK || rc == IRX_SVC_ENQ_MINE)
+                      ? IRXANCHR_ENQ_HELD
+                      : 0U;
 #ifndef __MVS__
     /* On the 64-bit cross-compile host, envblock_ptr truncates the
      * pointer to 32 bits.  irx_init_findenvb needs to dereference
@@ -430,12 +564,9 @@ int irx_anchor_free_slot(void *envblock)
 
     for (i = 0; i < hdr->used; i++)
     {
-        uint32_t want = ebptr;
-
         /* Token, tcb_ptr and flags stay, for post-mortem debugging. */
         if (slots[i].envblock_ptr == ebptr &&
-            irx_svc_cas(&slots[i].envblock_ptr, &want,
-                        IRXANCHR_SLOT_FREE) == 0)
+            anchor_vacate(hdr, &slots[i], ebptr))
         {
             rc = IRX_ANCHOR_RC_OK;
             break;
@@ -481,6 +612,23 @@ irxanchr_entry_t *irx_anchor_find_by_envblock(void *envblock)
     return found;
 }
 
+int irx_anchor_is_own(const irxanchr_header_t *hdr,
+                      const irxanchr_entry_t *slot, uint32_t tcb)
+{
+    uint32_t rname[2];
+
+    if (slot->tcb_ptr != tcb)
+    {
+        return 0;
+    }
+    if (slot->rsvd2 != IRXANCHR_ENQ_HELD)
+    {
+        return 1; /* no sign of life: the TCB address is all there is */
+    }
+    anchor_rname(hdr, slot->token, rname);
+    return irx_svc_enq_test(rname) == IRX_SVC_ENQ_MINE;
+}
+
 irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb)
 {
     irxanchr_header_t *hdr;
@@ -508,7 +656,7 @@ irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb)
         {
             continue;
         }
-        if (slots[i].tcb_ptr == tcbptr)
+        if (irx_anchor_is_own(hdr, &slots[i], tcbptr))
         {
             if (best == NULL || slots[i].token > best->token)
             {

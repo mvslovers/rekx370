@@ -621,6 +621,20 @@ host = false
 sources = ["test/tstconc.c", "src/irx#anch.c", "src/irx#svc.c", "test/trxcall.asm", "test/trxldc.asm"]
 
 # ---------------------------------------------------------------
+# TSTDEAD - GitHub #341: environments of tasks that end or abend
+# without IRXTERM.  Their slots are used again when the table is full,
+# a new task at the same TCB address neither finds nor inherits them,
+# and the one ECTENVBK points to stays (TSO; skipped in batch).  The
+# assembler stubs stay last, as for TSTCONC.
+# ---------------------------------------------------------------
+[[test]]
+name = "TSTDEAD"
+rent = false
+reus = false
+host = false
+sources = ["test/tstdead.c", "src/irx#anch.c", "src/irx#svc.c", "test/trxcall.asm", "test/trxldc.asm"]
+
+# ---------------------------------------------------------------
 # TSTINIT - WP-I1c.1 IRXINIT INITENVB C-Core unit tests.
 # Tests irx_init_initenvb() and the irxinit() compat wrapper.
 # Full Phase 1 + Phase 2 + EXEC + ARIT dep chain (see TSTANCH).

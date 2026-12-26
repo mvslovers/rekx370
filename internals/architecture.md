@@ -456,6 +456,8 @@ rexx370 follows IBM's contract for `ECTENVBK`, as measured by IRXPROBE Phase α 
 - **IRXTERM of a TSOFL=1 environment** rolls the slot back to the most recent TSO-attached predecessor registered in IRXANCHR (`irx_anchor_find_previous_used`: the highest token below the terminating environment's, §6.5), or to NULL if there is none. The rollback is guarded: IRXTERM writes the slot only while it still points at the terminating ENVBLOCK.
 - **IRXTERM of a TSOFL=0 environment** never touches the slot.
 
+The environment a command leaves in `ECTENVBK` outlives that command's task. Its entry in IRXANCHR is never taken over while the slot points to it, also when the table is full (§6.5, #341).
+
 This replaces the earlier **read-mostly / claim-if-NULL** rule (IRXINIT writes only a NULL slot). That rule was IBM-incompatible and is gone from production; `anch_push` still implements it but has no callers.
 
 Before the first IRXINIT of a program, `ECTENVBK` can be in one of these states:
@@ -560,7 +562,16 @@ IRXANCHR is a 64-slot table in a load module of its own; slots 0 and 2 are never
 **How long the table lives.** Each environment holds one LOAD of IRXANCHR from IRXINIT to the end of IRXTERM; every other access gives its own LOAD back (`irx_anchor_release_handle`). The table exists as long as an environment does, or as long as somebody else holds the module (IKJEFTRX for a TSO session). When the last one is gone the module is deleted and the next IRXINIT starts with an empty table. Two limits follow from LOAD/DELETE being counted per task:
 
 - When a task other than the creating one terminates an environment, no DELETE is issued for it, neither of IRXANCHR nor of the replaceable routines — it would take away the hold of one of the terminating task's own environments. The creator's LOADs go when that task ends.
-- A task that ends without IRXTERM leaves its entry in the table (#341).
+- A task that ends without IRXTERM leaves its entry in the table (next paragraph). Its LOADs, that of IRXANCHR included, go with it.
+
+**Tasks that end without IRXTERM** (#341). The entry stays, and the environment behind it is not necessarily gone: under TSO the TMP shares subpool 78 with its commands, so a TSO environment outlives the command that created it and FINDENVB finds it from the next one. Storage in a subpool the ending task did not share is freed. The entry looks the same in both cases, so nothing is removed early.
+
+- **The sign of life is an ENQ**, not the TCB address: the next task often gets the same one. IRXINIT holds `QNAME IRXANCHR`, `RNAME` = table address and token, exclusive, `SCOPE=STEP`, taken with `RET=USE` so that it never waits. The system releases it when the task ends or abends. `ENQ RET=TEST` answers 8 (this task), 4 (another, living task) or 0 (nobody). The slot's word at +0x24 is 1 when the ENQ is held; if it could not be obtained it stays 0 and the slot is never taken over. `irx_anchor_free_slot` releases the ENQ with `DEQ RET=HAVE`, which has no effect when another task terminates the environment: that ENQ stays until the creating task ends.
+- **By TCB address only the caller's own environment is used** (`irx_anchor_is_own`: address equal and ENQ held by the caller). This governs the lookup of a previous environment in IRXINIT, the first search of FINDENVB, and whether IRXTERM issues DELETEs.
+- **A slot is taken over only when the table is full**: the entry with the lowest token whose ENQ is free, never the one ECTENVBK points to. The entry is claimed with CDS over address and token, so a slot that changed hands since it was read is left alone. The storage of that environment is neither read nor freed.
+- **An entry with the ENVBLOCK address of a new environment is removed** before the new one is published: GETMAIN has just given out that storage.
+
+Limits: on a full table a TSO environment whose storage is still valid can lose its slot, and its IRXTERM then ends with RC 20; the alternative is to reject the new IRXINIT. The TSO paths (FINDENVB by ECTENVBK and its search for any TSO environment, the ECTENVBK rollback, IKJCT437) still read environments of ended tasks, which is right for subpool 78 shared by the TMP and unsafe for storage that went with its task.
 
 ---
 

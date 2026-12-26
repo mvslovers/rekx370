@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------ */
-/*  irx#svc.c — LOAD, DELETE and CS by inline assembler (#298, #217)  */
+/*  irx#svc.c — LOAD, DELETE, ENQ, DEQ, CS, CDS (#298, #217, #341)   */
 /*                                                                    */
 /*  Replaces libc370's __load()/__delete().  LOAD uses EPLOC with     */
 /*  ERRET, so a missing module returns NULL instead of abending 806,  */
@@ -10,13 +10,22 @@
 /*  The labels in the LOAD below are file-scope in the assembler      */
 /*  output, so this file holds exactly one LOAD.                      */
 /*                                                                    */
-/*  The compare and swap needs no label: it branches relative to the  */
+/*  The compare and swaps need no label: they branch relative to the  */
 /*  location counter.                                                 */
+/*                                                                    */
+/*  ENQ and DEQ use the execute form on a parameter list in the       */
+/*  caller's stack frame.  It only sets the option bits, so the list  */
+/*  is built with the end-of-list bit first.  With RET= the SVC       */
+/*  returns 0 in R15, or else the list address with the return code   */
+/*  of the (one) resource in its fourth byte.                         */
 /*                                                                    */
 /*  (c) 2026 mvslovers - REXX/370 Project                             */
 /* ------------------------------------------------------------------ */
 
 #include "irxsvc.h"
+
+/* The major name of the ENQs. */
+static const char SVC_QNAME[8] = {'I', 'R', 'X', 'A', 'N', 'C', 'H', 'R'};
 
 #ifdef __MVS__
 
@@ -106,9 +115,194 @@ int irx_svc_cas(uint32_t *mem, uint32_t *expect, uint32_t new_value)
     return rc;
 }
 
+int irx_svc_cds(uint32_t mem[2], const uint32_t expect[2],
+                const uint32_t new_value[2])
+{
+    int rc;
+
+    __asm__ volatile("LM\t2,3,0(%2)\n\t"
+                     "LM\t4,5,0(%3)\n\t"
+                     "SLR\t%0,%0\n\t"
+                     "CDS\t2,4,0(%1)\n\t"
+                     "BE\t*+8\n\t"
+                     "LA\t%0,1"
+                     : "=&d"(rc)
+                     : "a"(mem), "a"(expect), "a"(new_value)
+                     : "2", "3", "4", "5", "cc", "memory");
+    return rc;
+}
+
+/* The ENQ/DEQ parameter list for one resource. */
+struct svc_enq_list
+{
+    unsigned char flags; /* X'C0': last element */
+    unsigned char rname_len;
+    unsigned char options;
+    unsigned char rc;
+    const char *qname;
+    const uint32_t *rname;
+};
+
+enum
+{
+    SVC_ENQ_LAST = 0xC0,
+    SVC_RNAME_LEN = 8
+};
+
+static void svc_enq_list(struct svc_enq_list *list)
+{
+    list->flags = SVC_ENQ_LAST;
+    list->rname_len = SVC_RNAME_LEN;
+    list->options = 0;
+    list->rc = 0;
+    list->qname = 0;
+    list->rname = 0;
+}
+
+int irx_svc_enq(const uint32_t rname[2])
+{
+    struct svc_enq_list list;
+    int r15;
+
+    svc_enq_list(&list);
+    __asm__ volatile("ENQ   ((%1),(%2),E,8,STEP),RET=USE,MF=(E,(%3))\n\t"
+                     "LR\t%0,15"
+                     : "=r"(r15)
+                     : "r"(SVC_QNAME), "r"(rname), "r"(&list)
+                     : "0", "1", "14", "15", "memory");
+    return r15 == 0 ? IRX_SVC_ENQ_OK : list.rc;
+}
+
+int irx_svc_enq_test(const uint32_t rname[2])
+{
+    struct svc_enq_list list;
+    int r15;
+
+    svc_enq_list(&list);
+    __asm__ volatile("ENQ   ((%1),(%2),E,8,STEP),RET=TEST,MF=(E,(%3))\n\t"
+                     "LR\t%0,15"
+                     : "=r"(r15)
+                     : "r"(SVC_QNAME), "r"(rname), "r"(&list)
+                     : "0", "1", "14", "15", "memory");
+    return r15 == 0 ? IRX_SVC_ENQ_OK : list.rc;
+}
+
+void irx_svc_deq(const uint32_t rname[2])
+{
+    struct svc_enq_list list;
+
+    svc_enq_list(&list);
+    __asm__ volatile("DEQ   ((%0),(%1),8,STEP),RET=HAVE,MF=(E,(%2))"
+                     :
+                     : "r"(SVC_QNAME), "r"(rname), "r"(&list)
+                     : "0", "1", "14", "15", "memory");
+}
+
 #else
 
-/* The host has no LOAD, only the compare and swap. */
+#include <string.h>
+
+/* The host has no LOAD.  The compare and swaps are the compiler's, and
+ * ENQ and DEQ are a table of who holds which name. */
+
+int irx_svc_cds(uint32_t mem[2], const uint32_t expect[2],
+                const uint32_t new_value[2])
+{
+    uint64_t old;
+    uint64_t next;
+
+    memcpy(&old, expect, sizeof(old));
+    memcpy(&next, new_value, sizeof(next));
+    return __sync_bool_compare_and_swap((uint64_t *)(void *)mem, old, next)
+               ? 0
+               : 1;
+}
+
+enum
+{
+    HOST_ENQ_MAX = 256
+};
+
+static struct
+{
+    uint32_t rname[2];
+    uint32_t task; /* 0 = unused */
+} host_enq[HOST_ENQ_MAX];
+
+static uint32_t host_task = 1;
+
+void _irxsvc_host_set_task(uint32_t task)
+{
+    host_task = task;
+}
+
+void _irxsvc_host_end_task(uint32_t task)
+{
+    for (int i = 0; i < HOST_ENQ_MAX; i++)
+    {
+        if (host_enq[i].task == task)
+        {
+            host_enq[i].task = 0;
+        }
+    }
+}
+
+/* The entry of a held name, NULL when nobody holds it. */
+static uint32_t *host_holder(const uint32_t rname[2])
+{
+    for (int i = 0; i < HOST_ENQ_MAX; i++)
+    {
+        if (host_enq[i].task != 0 && host_enq[i].rname[0] == rname[0] &&
+            host_enq[i].rname[1] == rname[1])
+        {
+            return &host_enq[i].task;
+        }
+    }
+    return 0;
+}
+
+int irx_svc_enq_test(const uint32_t rname[2])
+{
+    const uint32_t *task = host_holder(rname);
+
+    if (task == 0)
+    {
+        return IRX_SVC_ENQ_OK;
+    }
+    return *task == host_task ? IRX_SVC_ENQ_MINE : IRX_SVC_ENQ_OTHER;
+}
+
+int irx_svc_enq(const uint32_t rname[2])
+{
+    int rc = irx_svc_enq_test(rname);
+
+    if (rc != IRX_SVC_ENQ_OK)
+    {
+        return rc;
+    }
+    for (int i = 0; i < HOST_ENQ_MAX; i++)
+    {
+        if (host_enq[i].task == 0)
+        {
+            host_enq[i].rname[0] = rname[0];
+            host_enq[i].rname[1] = rname[1];
+            host_enq[i].task = host_task;
+            return IRX_SVC_ENQ_OK;
+        }
+    }
+    return IRX_SVC_ENQ_OTHER; /* simulation full */
+}
+
+void irx_svc_deq(const uint32_t rname[2])
+{
+    uint32_t *task = host_holder(rname);
+
+    if (task != 0 && *task == host_task)
+    {
+        *task = 0;
+    }
+}
+
 int irx_svc_cas(uint32_t *mem, uint32_t *expect, uint32_t new_value)
 {
     if (mem == 0 || expect == 0)

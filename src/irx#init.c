@@ -915,7 +915,8 @@ static int findenvb_search(irxanchr_header_t *hdr,
         struct parmblock *pb;
         uint32_t token;
 
-        if (eb == NULL || slots[i].tcb_ptr != tcbptr)
+        /* Own entry first, the ENVBLOCK is read only then (#341). */
+        if (eb == NULL || !irx_anchor_is_own(hdr, &slots[i], tcbptr))
         {
             continue;
         }
