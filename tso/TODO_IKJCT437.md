@@ -377,12 +377,14 @@ keins. Das ist Bauweise:
 
 | Modul | `startup` | hat Runtime |
 |---|---|---|
-| `IRXJCL`, `IRXDBG`, alle `TST*` | — (C-Programm: `@@CRT0` aus `libc.a`; bis mbt 2.2.0 `"crt1"`) | ja — es sind C-Hosts |
+| `IRXJCLD`, `IRXDBG`, alle `TST*` | — (C-Programm: `@@CRT0` aus `libc.a`; bis mbt 2.2.0 `"crt1"`) | ja — es sind C-Hosts |
 | `IRXINIT`, `IRXTERM`, `IRXLOAD`, `IRXEXEC` | `false` | nein — sie erben das des Aufrufers |
+| `IRXJCL` | `false` | nein — seit #299 ein Assembler-Modul, das selbst keins mitbringt |
 
-Die `IRX*`-Dienste setzen einen C-Host voraus. httprexx ist einer,
-`IRXJCL` ist einer. Bei der TSO-Integration ist keiner da: `IKJEFT01` und
-`IKJCT430` sind IBM-Assembler.
+Beim Befund vom 2026-09-24 setzten die `IRX*`-Dienste einen C-Host voraus.
+httprexx ist einer, `IRXJCLD` ist einer (damals hieß er noch `IRXJCL`).
+Bei der TSO-Integration ist keiner da: `IKJEFT01` und `IKJCT430` sind
+IBM-Assembler.
 
 **Warum `IKJEFTRX` trotzdem läuft:** `IRXINIT` ist gegen genau das
 gehärtet (`crt_present_for_current_tcb()`, der #204-Schutz) und allokiert
