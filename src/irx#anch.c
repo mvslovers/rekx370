@@ -182,11 +182,7 @@ void irx_anchor_release_handle(void)
 /* Static table mirroring asm/irxanchr.asm for cross-compile testing.
  * Initialised once by irx_anchor_get_handle(). Exposed via
  * _irxanchr_host_buf() so tests can inspect or corrupt the buffer. */
-static struct
-{
-    irxanchr_header_t hdr;
-    irxanchr_entry_t slots[IRXANCHR_TOTAL_SLOTS];
-} _host_irxanchr;
+static irxanchr_table_t _host_irxanchr;
 
 static int _host_irxanchr_ready = 0;
 static int _host_irxanchr_refs = 0;
@@ -232,8 +228,7 @@ int irx_anchor_get_handle(irxanchr_header_t **out_anchor)
     {
         return IRX_ANCHOR_RC_BAD_EYE;
     }
-    /* The address of the whole table: the slots are reached through it. */
-    *out_anchor = (irxanchr_header_t *)(void *)&_host_irxanchr;
+    *out_anchor = &_host_irxanchr.hdr;
     __sync_add_and_fetch(&_host_irxanchr_refs, 1);
     return IRX_ANCHOR_RC_OK;
 }
@@ -254,7 +249,7 @@ int _irxanchr_host_refs(void)
 
 static irxanchr_entry_t *anchor_slots(irxanchr_header_t *hdr)
 {
-    return (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
+    return ((irxanchr_table_t *)hdr)->slots;
 }
 
 struct envblock *irx_anchor_envblock(const irxanchr_entry_t *slot)

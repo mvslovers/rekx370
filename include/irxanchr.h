@@ -171,6 +171,13 @@ typedef struct
     uint32_t rsvd2;        /* +0x24  reserved                                 */
 } irxanchr_entry_t;
 
+/* The whole table: the header, then the slots. */
+typedef struct
+{
+    irxanchr_header_t hdr;
+    irxanchr_entry_t slots[IRXANCHR_TOTAL_SLOTS];
+} irxanchr_table_t;
+
 /* ================================================================== */
 /*  Part 2: IRXANCHR Registry — Compile-time layout verification      */
 /*  Typedef-array idiom: array of size -1 triggers a compile error.   */
@@ -183,6 +190,7 @@ typedef char irxanchr_entry_rsvd1_ofs_[(offsetof(irxanchr_entry_t, rsvd1) == 8) 
 typedef char irxanchr_entry_hint_ofs_[(offsetof(irxanchr_entry_t, anchor_hint) == 24) ? 1 : -1];
 typedef char irxanchr_entry_tcb_ofs_[(offsetof(irxanchr_entry_t, tcb_ptr) == 28) ? 1 : -1];
 typedef char irxanchr_entry_flags_ofs_[(offsetof(irxanchr_entry_t, flags) == 32) ? 1 : -1];
+typedef char irxanchr_table_slots_ofs_[(offsetof(irxanchr_table_t, slots) == 32) ? 1 : -1];
 
 /* ================================================================== */
 /*  Part 2: IRXANCHR Registry — Return codes                          */

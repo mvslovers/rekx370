@@ -608,9 +608,10 @@ sources = ["test/tstleak.c", "test/trxcall.asm", "test/trxldc.asm"]
 # terminate environments at the same time, through the production
 # modules, and then claim and free table slots as fast as they can with
 # the anchor code. Last, one task terminates an environment of another.
-# PARM: iterations per task. A real race needs two CPUs.  The two assembler stubs stay last: listed before the C
-# sources they end a text block, and ld370 1.6.5 then writes that block
-# short, without one of them.
+# PARM: iterations per task. A real race needs two CPUs.
+# The two assembler stubs stay last: listed before the C sources they
+# end a text block, which is then written short, without one of them
+# (mvslovers/cc370#1052). The order may change once that is fixed.
 # ---------------------------------------------------------------
 [[test]]
 name = "TSTCONC"
