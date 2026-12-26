@@ -104,6 +104,7 @@ static const struct { unsigned char op; const char *name; } op_names[] = {
     { OP_ADDRESS_TOGGLE,   "ADDRESS_TOGGLE"   },
     { OP_ADDRESS_SET,      "ADDRESS_SET"      },
     { OP_ADDRESS_VALUE,    "ADDRESS_VALUE"    },
+    { OP_COMMAND,          "COMMAND"          },
 };
 
 /* clang-format on */
@@ -293,7 +294,8 @@ int irx_bc_disasm(const struct irx_bc_execblk *bc, char *buf, int bufsz)
                              op == OP_TR_LIT || op == OP_TR_ABS ||
                              op == OP_TR_VAR ||
                              op == OP_EXPOSE || op == OP_EXPOSE_INDIRECT ||
-                             op == OP_SIGNAL || op == OP_ADDRESS_SET))
+                             op == OP_SIGNAL || op == OP_ADDRESS_SET ||
+                             op == OP_COMMAND))
         {
             /* u16 table index */
             int idx = (int)code[pc + 1] | ((int)code[pc + 2] << 8);
@@ -316,7 +318,8 @@ int irx_bc_disasm(const struct irx_bc_execblk *bc, char *buf, int bufsz)
             else if ((op == OP_LOAD || op == OP_STORE || op == OP_DROP ||
                       op == OP_LABEL || op == OP_PVAR || op == OP_TR_VAR ||
                       op == OP_EXPOSE || op == OP_EXPOSE_INDIRECT ||
-                      op == OP_SIGNAL || op == OP_ADDRESS_SET) &&
+                      op == OP_SIGNAL || op == OP_ADDRESS_SET ||
+                      op == OP_COMMAND) &&
                      idx >= 0 && idx < n_syms)
             {
                 const char *entry = sym_base + idx * IRXBC_ENTRY_SIZE;

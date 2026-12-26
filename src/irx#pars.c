@@ -1911,6 +1911,7 @@ static int kw_call(struct irx_parser *p)
     f->saved_argc = p->call_argc;
     f->procedure_allowed = 1;
     f->has_procedure = 0;
+    f->saved_traps = ((struct irx_exec_stack *)p->exec_stack)->traps;
 
     /* Install the new argument context. */
     p->call_args = new_args;
@@ -1946,6 +1947,121 @@ err:
 }
 
 /* ------------------------------------------------------------------ */
+/*  Leaving routines                                                  */
+/* ------------------------------------------------------------------ */
+
+/* Give back what the CALL frame `f` saved: the caller's variables, when
+ * the routine executed PROCEDURE, and the caller's arguments. */
+static void call_frame_leave(struct irx_parser *p, struct irx_exec_frame *f)
+{
+    if (f->has_procedure)
+    {
+        vpool_destroy(p->vpool);   /* destroy child pool */
+        p->vpool = f->saved_vpool; /* restore caller's pool */
+    }
+
+    if (p->call_args != NULL)
+    {
+        for (int j = 0; j < p->call_argc; j++)
+        {
+            Lfree(p->alloc, &p->call_args[j]);
+        }
+        p->alloc->dealloc(p->call_args,
+                          (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+                          p->alloc->ctx);
+    }
+    if (p->call_arg_exists != NULL)
+    {
+        p->alloc->dealloc(p->call_arg_exists,
+                          (size_t)IRX_MAX_ARGS * sizeof(int),
+                          p->alloc->ctx);
+    }
+    p->call_args = f->saved_args;
+    p->call_arg_exists = f->saved_arg_exists;
+    p->call_argc = f->saved_argc;
+}
+
+/* SIGNAL, and a trapped condition, leave every active routine, DO, IF
+ * and SELECT, as the bytecode path does (trap_jump in irx#bvm.c). */
+static void signal_unwind(struct irx_parser *p)
+{
+    struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
+
+    if (es == NULL)
+    {
+        return;
+    }
+    while (es->top > 0)
+    {
+        struct irx_exec_frame *f = &es->frames[--es->top];
+        if (f->frame_type == FRAME_CALL)
+        {
+            call_frame_leave(p, f);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Command clauses (#342)                                            */
+/* ------------------------------------------------------------------ */
+
+/* The command in `cmd` is not run: nothing routes commands to a host
+ * environment yet (#343).  It fails as a command the environment does
+ * not know: RC = -3, and FAILURE (or ERROR) if trapped.  `line` is the
+ * line of its clause, for SIGL. */
+static int command_failed(struct irx_parser *p, const Lstr *cmd, int line)
+{
+    struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
+    char rc_text[12];
+    char sigl_text[12];
+    int rc_len = sprintf(rc_text, "%d", CMD_RC_NOT_FOUND);
+
+    if (set_var_str(p, "RC", 2, rc_text, rc_len) != IRXPARS_OK)
+    {
+        return fail(p, IRXPARS_NOMEM);
+    }
+    if (es == NULL)
+    {
+        return IRXPARS_OK;
+    }
+
+    unsigned int cond = cond_for_failure(es->traps.enabled);
+    if (cond == 0)
+    {
+        return IRXPARS_OK;
+    }
+    irx_cond_command(p->envblock, cond, (const unsigned char *)cmd->pstr,
+                     cmd->len);
+
+    int label_pos = (cond == COND_FAILURE) ? es->traps.failure_label
+                                           : es->traps.error_label;
+    if (label_pos < 0)
+    {
+        irx_cond_raise(p->envblock, SYNTAX_NO_LABEL, 0, "label not found");
+        return fail(p, IRXPARS_SYNTAX);
+    }
+    es->traps.enabled &= (unsigned char)~cond;
+    signal_unwind(p);
+
+    /* RC and SIGL belong to the variables the label runs with. */
+    int sigl_len = sprintf(sigl_text, "%d", line);
+    if (set_var_str(p, "RC", 2, rc_text, rc_len) != IRXPARS_OK ||
+        set_var_str(p, "SIGL", 4, sigl_text, sigl_len) != IRXPARS_OK)
+    {
+        return fail(p, IRXPARS_NOMEM);
+    }
+    if (p->envblock != NULL && p->envblock->envblock_workblok_ext != NULL)
+    {
+        struct irx_wkblk_int *wk =
+            (struct irx_wkblk_int *)p->envblock->envblock_workblok_ext;
+        wk->wkbi_sigl = line;
+    }
+
+    p->tok_pos = label_pos + 2; /* past SYMBOL ':' */
+    return IRXPARS_OK;
+}
+
+/* ------------------------------------------------------------------ */
 /*  RETURN [expr]                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -1955,7 +2071,7 @@ static int kw_return(struct irx_parser *p)
     struct irx_exec_frame *f;
     Lstr result;
     int have_result = 0;
-    int i, j;
+    int i;
 
     Lzeroinit(&result);
 
@@ -1989,13 +2105,8 @@ static int kw_return(struct irx_parser *p)
     }
 
     f = &es->frames[i];
-
-    /* Restore the caller's variable pool if PROCEDURE was executed. */
-    if (f->has_procedure)
-    {
-        vpool_destroy(p->vpool);   /* destroy child pool */
-        p->vpool = f->saved_vpool; /* restore caller's pool */
-    }
+    call_frame_leave(p, f);
+    es->traps = f->saved_traps;
 
     /* Set RESULT in the caller's variable pool (now restored). */
     if (have_result)
@@ -2009,27 +2120,6 @@ static int kw_return(struct irx_parser *p)
         }
     }
     Lfree(p->alloc, &result);
-
-    /* Restore the caller's argument context. */
-    if (p->call_args != NULL)
-    {
-        for (j = 0; j < p->call_argc; j++)
-        {
-            Lfree(p->alloc, &p->call_args[j]);
-        }
-        p->alloc->dealloc(p->call_args,
-                          (size_t)IRX_MAX_ARGS * sizeof(Lstr),
-                          p->alloc->ctx);
-    }
-    if (p->call_arg_exists != NULL)
-    {
-        p->alloc->dealloc(p->call_arg_exists,
-                          (size_t)IRX_MAX_ARGS * sizeof(int),
-                          p->alloc->ctx);
-    }
-    p->call_args = f->saved_args;
-    p->call_arg_exists = f->saved_arg_exists;
-    p->call_argc = f->saved_argc;
 
     p->tok_pos = f->call_return_pos;
     es->top = i; /* pop everything up to and including CALL frame */
@@ -2473,6 +2563,16 @@ static int is_signal_condition(const struct irx_token *t)
            sym_matches(t, "FAILURE");
 }
 
+/* The COND_* bit of a condition a command raises, else 0. */
+static unsigned int command_condition(const struct irx_token *t)
+{
+    if (sym_matches(t, "ERROR"))
+    {
+        return COND_ERROR;
+    }
+    return sym_matches(t, "FAILURE") ? COND_FAILURE : 0;
+}
+
 static int kw_signal(struct irx_parser *p)
 {
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
@@ -2487,8 +2587,9 @@ static int kw_signal(struct irx_parser *p)
         return fail(p, IRXPARS_SYNTAX);
     }
 
-    /* SIGNAL ON condition [NAME label] — no-op at runtime (trap
-     * activation is deferred to WP-CPS-09a-FU). */
+    /* SIGNAL ON condition [NAME label].  This path traps ERROR and
+     * FAILURE only, which a command raises; the other conditions are
+     * accepted and have no effect. */
     if (sym_matches(t, "ON"))
     {
         advance_tok(p);
@@ -2497,6 +2598,8 @@ static int kw_signal(struct irx_parser *p)
         {
             return fail(p, IRXPARS_SYNTAX);
         }
+        unsigned int cond = command_condition(t);
+        label_len = sym_to_upper(t, label, CTRL_NAME_MAX);
         advance_tok(p);
         t = cur_tok(p);
         if (t != NULL && sym_matches(t, "NAME"))
@@ -2507,12 +2610,27 @@ static int kw_signal(struct irx_parser *p)
             {
                 return fail(p, IRXPARS_SYNTAX);
             }
+            label_len = sym_to_upper(t, label, CTRL_NAME_MAX);
             advance_tok(p);
+        }
+        if (cond != 0 && es != NULL)
+        {
+            /* A missing label is an error when the trap fires. */
+            label_pos = irx_ctrl_label_find(p, label, label_len);
+            es->traps.enabled |= (unsigned char)cond;
+            if (cond == COND_ERROR)
+            {
+                es->traps.error_label = label_pos;
+            }
+            else
+            {
+                es->traps.failure_label = label_pos;
+            }
         }
         return IRXPARS_OK;
     }
 
-    /* SIGNAL OFF condition — no-op at runtime. */
+    /* SIGNAL OFF condition. */
     if (sym_matches(t, "OFF"))
     {
         advance_tok(p);
@@ -2520,6 +2638,10 @@ static int kw_signal(struct irx_parser *p)
         if (t == NULL || !is_signal_condition(t))
         {
             return fail(p, IRXPARS_SYNTAX);
+        }
+        if (es != NULL)
+        {
+            es->traps.enabled &= (unsigned char)~command_condition(t);
         }
         advance_tok(p);
         return IRXPARS_OK;
@@ -2559,10 +2681,7 @@ static int kw_signal(struct irx_parser *p)
         {
             return fail(p, IRXPARS_SYNTAX);
         }
-        if (es != NULL)
-        {
-            es->top = 0;
-        }
+        signal_unwind(p);
         p->tok_pos = label_pos + 2;
         return IRXPARS_OK;
     }
@@ -2577,11 +2696,7 @@ static int kw_signal(struct irx_parser *p)
         return fail(p, IRXPARS_SYNTAX);
     }
 
-    /* Clear the entire execution stack (SIGNAL discards all frames). */
-    if (es != NULL)
-    {
-        es->top = 0;
-    }
+    signal_unwind(p);
 
     /* Jump to label (past SYMBOL ':' tokens). */
     p->tok_pos = label_pos + 2;
@@ -3754,6 +3869,8 @@ static int kw_address(struct irx_parser *p)
 {
     const struct irx_token *t;
     struct irx_wkblk_int *wk = NULL;
+    /* Line of the ADDRESS keyword, already consumed. */
+    int line = p->tokens[p->tok_pos - 1].tok_line;
 
     if (p->envblock != NULL && p->envblock->envblock_workblok_ext != NULL)
     {
@@ -3817,18 +3934,28 @@ static int kw_address(struct irx_parser *p)
      *     variable).  Symbol text is tokenizer-uppercased; String text
      *     is case-preserved — both correct per SC28-1883-0 §6.1.
      *   One-Shot-Form (Form 3): another token follows before EOL/EOC.
-     *     TODO(post-REXXCPS): dispatch expression as host command to
-     *     env without changing the default ADDRESS setting; deferred
-     *     to host command routing (Phase 4). */
+     *     The expression is a command for env; the default ADDRESS
+     *     setting stays.  Commands are not routed yet (#343). */
     if (t->tok_type == TOK_SYMBOL || t->tok_type == TOK_STRING)
     {
         const struct irx_token *tnext = peek_tok(p, 1);
 
         if (tnext != NULL && !tok_ends_clause(tnext))
         {
-            /* One-Shot-Form stub: consume entire clause, no action. */
-            skip_to_clause_end(p);
-            return IRXPARS_OK;
+            Lstr cmd;
+            int rc;
+
+            advance_tok(p); /* consume env name */
+            Lzeroinit(&cmd);
+            rc = irx_pars_eval_expr(p, &cmd);
+            if (rc == IRXPARS_OK)
+            {
+                rc = tok_ends_clause(cur_tok(p))
+                         ? command_failed(p, &cmd, line)
+                         : fail(p, IRXPARS_SYNTAX);
+            }
+            Lfree(p->alloc, &cmd);
+            return rc;
         }
 
         /* String-Form: write env-name to wkbi_address. */
@@ -5170,17 +5297,45 @@ done:
 }
 
 /* ------------------------------------------------------------------ */
-/*  Command clause: evaluate the expression and discard the result.   */
-/*  (A later WP will actually forward it to the host environment.)    */
+/*  Command clause                                                    */
 /* ------------------------------------------------------------------ */
+
+/* Instructions this path does not implement yet (#263, #344).  Their
+ * clause ends up here; it is evaluated, discarded and is no command. */
+static int is_unimplemented_instruction(const struct irx_token *t)
+{
+    static const char *const words[] = {
+        "DROP", "INTERPRET", "OPTIONS", "PULL", "PUSH", "QUEUE", "UPPER"};
+
+    if (t->tok_type != TOK_SYMBOL || t->tok_upper == NULL)
+    {
+        return 0;
+    }
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+    {
+        if (strcmp(t->tok_upper, words[i]) == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static int exec_command(struct irx_parser *p)
 {
+    const struct irx_token *t0 = cur_tok(p);
     Lstr tmp;
     int rc;
 
     Lzeroinit(&tmp);
     rc = irx_pars_eval_expr(p, &tmp);
+    /* Text left over after the expression is for the next clause, which
+     * reports it. */
+    if (rc == IRXPARS_OK && !is_unimplemented_instruction(t0) &&
+        tok_ends_clause(cur_tok(p)))
+    {
+        rc = command_failed(p, &tmp, t0->tok_line);
+    }
     Lfree(p->alloc, &tmp);
     return rc;
 }

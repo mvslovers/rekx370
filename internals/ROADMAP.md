@@ -181,6 +181,10 @@ whole-program fallback to token-walk.
   **Done** (2026-10-02): the counters are indexed from a per-call base the VM
   moves on an internal call and restores on RETURN. Not a fallback gate but a
   silent bytecode divergence; listed here as fixed.
+- ~~**#342**~~ — command clauses: a bare expression forced a fallback, and
+  `ADDRESS env command` was consumed without effect on both paths. **Done**
+  (2026-12-26): both compile to `OP_COMMAND`, which sets RC to -3 and raises
+  FAILURE / ERROR; the token walk does the same. Running the commands is #343.
 - ~~**WP-BC-NUMERIC**~~ — `NUMERIC DIGITS/FUZZ/FORM` statement (PR #188, 2026-06-03).
   Writes `wkbi_digits/fuzz/form` in the VM; the arith engine and the OC-ARITH/OC-12
   fast-path gates read them automatically. The gates correctly disable the integer
@@ -212,9 +216,9 @@ Open items:
   be chunked and keep relying on the #207 fallback (pathological, by design); the
   fallback itself remains the safety net. Chunk equivalence + no-fallback proven
   in `test/tstbcln.c` and `test/tstbcexe.c`.
-- **WP-CPS-09a-FU** — SIGNAL/CALL condition-trap *activation* (the parser-only
-  baseline is done via #131; the runtime trap machinery — NOVALUE hook,
-  condition dispatcher, SIGL/RC/CONDITION updates, CALL ON/OFF — is open).
+- **WP-CPS-09a-FU** — SIGNAL/CALL condition-trap *activation*. `SIGNAL ON`
+  raises NOVALUE, SYNTAX, ERROR and FAILURE (the last two since #342), with RC
+  and SIGL; open are CALL ON/OFF, HALT, NOTREADY and CONDITION() (#284).
 - **Token-walk's own defects** — discovered while building bytecode equivalence
   tests. The token-walk is *not* a gold standard; it is wrong in several places
   where the bytecode is right (the true reference is SC28-1883-0):
@@ -234,6 +238,9 @@ needed for a *complete* REXX.
 - **WP-CPS-06b** — IRXEXEC full spec (EVALBLOCK result capture, multi-argument,
   auto-init env, syntax-error RCs 20001-20099, ABEND detection). The REXXCPS-MVP
   built only the subroutine-call path.
+- **Host commands (#343)** — route command clauses to the host command
+  environment (SUBCOMTB, IRXSUBCM, EXECIO). Until then every command ends with
+  RC = -3 and FAILURE (#342).
 - **WP-CPS-08b** — IRXJCL full spec (sequential-file mode, full EVDATA, step-RC
   bit-masking). Depends on WP-CPS-06b.
 - **BIF integration** (deferred from WP-21b — these depend on subsystems that

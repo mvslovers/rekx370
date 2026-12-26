@@ -12,6 +12,8 @@
 #ifndef IRXCOND_H
 #define IRXCOND_H
 
+#include <stddef.h>
+
 struct envblock; /* forward decl to avoid circular include */
 
 /* ================================================================== */
@@ -99,6 +101,16 @@ struct irx_condition_info
 
 void irx_cond_raise(struct envblock *env, int code, int subcode,
                     const char *desc) asm("IRXCRAIS");
+
+/* RC of a command the host environment does not know (SC28-1883-0
+ * p.23, p.25).  Every command ends this way until commands are routed
+ * to an environment (#343). */
+#define CMD_RC_NOT_FOUND (-3)
+
+/* Record ERROR or FAILURE (`cond`, a COND_* bit) for a command.  The
+ * command is the description (p.152), cut to the size of the field. */
+void irx_cond_command(struct envblock *env, unsigned int cond,
+                      const unsigned char *cmd, size_t len) asm("IRXCCMND");
 
 /* ================================================================== */
 /*  Primary-code descriptive text lookup                              */

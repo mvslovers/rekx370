@@ -1186,6 +1186,19 @@ static int vm_set_sigl(struct irx_vpool *pool, struct irx_wkblk_int *wk,
     return vpool_set_buf(pool, "SIGL", 4, &val, 0, 0);
 }
 
+/* RC: a SYNTAX error number or a command's return code.  Set in `pool`,
+ * the variables in effect.  Returns a VPOOL_* code. */
+static int vm_set_rc(struct irx_vpool *pool, int32_t rc)
+{
+    char text[12];
+    Lstr val;
+    val.pstr = (unsigned char *)text;
+    val.len = (size_t)i32toa(rc, text);
+    val.maxlen = val.len;
+    val.type = LSTRING_TY;
+    return vpool_set_buf(pool, "RC", 2, &val, 0, 0);
+}
+
 /* ================================================================== */
 /*  irx_bc_execute                                                    */
 /* ================================================================== */
@@ -3464,6 +3477,44 @@ int irx_bc_execute(struct envblock *envblock,
                     goto check_syntax_trap;
                 }
 
+                case OP_COMMAND:
+                {
+                    /* #342: the command is not run.  It fails as one
+                     * the environment does not know; env_sym is read
+                     * once commands are routed (#343). */
+                    pc += 2;
+                    if (sp < 1)
+                    {
+                        vm_rc = IRXBC_ERR_STACK;
+                        goto done;
+                    }
+                    sp--;
+                    if (vm_set_rc(vpool, CMD_RC_NOT_FOUND) != VPOOL_OK)
+                    {
+                        vm_rc = IRXBC_ERR_STOR;
+                        goto done;
+                    }
+                    unsigned int cond = cond_for_failure(cond_enabled);
+                    if (cond == 0)
+                    {
+                        break;
+                    }
+                    irx_cond_command(envblock, cond, Lpstr(stack[sp].str),
+                                     Llen(stack[sp].str));
+                    int ci_c = cond_bit_index(cond);
+                    if (ci_c < 0 || cond_lsi[ci_c] < 0 || label_pc == NULL ||
+                        label_pc[cond_lsi[ci_c]] < 0)
+                    {
+                        irx_cond_raise(envblock, SYNTAX_NO_LABEL, 0,
+                                       "label not found");
+                        vm_rc = IRXBC_ERR_UNSUP;
+                        goto done;
+                    }
+                    fired_cond = cond;
+                    trap_target = label_pc[cond_lsi[ci_c]];
+                    goto trap_jump;
+                }
+
                 case OP_SET_NUMERIC:
                 {
                     /* WP-BC-NUMERIC: write the NUMERIC settings the arith
@@ -4135,7 +4186,8 @@ int irx_bc_execute(struct envblock *envblock,
             /* Intercept IRXBC_ERR_ARITH / IRXBC_ERR_BOOL for SIGNAL ON SYNTAX.
              * IRXBC_ERR_BOOL (OP_AND/OR/XOR/NOT/JF/JT) → SYNTAX 34.
              * IRXBC_ERR_ARITH (arithmetic, BIF errors)  → SYNTAX 41.
-             * ERROR/HALT/FAILURE/NOTREADY: deferred to WP-33 / Attention. */
+             * ERROR/FAILURE are raised by OP_COMMAND; HALT and NOTREADY
+             * are not raised yet. */
             if ((cond_enabled & COND_SYNTAX) != 0 &&
                 (vm_rc == IRXBC_ERR_ARITH || vm_rc == IRXBC_ERR_BOOL))
             {
@@ -4250,26 +4302,26 @@ int irx_bc_execute(struct envblock *envblock,
                            fn, fnl);
                     wk_t->wkbi_last_condition->cond_name[fnl] = '\0';
                 }
-                /* SYNTAX: RC is the error number before control reaches
-                 * the label (SC28-1883-0 p.153, #308).  Set after the
-                 * frames are unwound, in the pool the label runs in. */
+                /* RC is set before control reaches the label
+                 * (SC28-1883-0 p.153): the error number for SYNTAX
+                 * (#308), the return code of the command for ERROR and
+                 * FAILURE (#342).  Set after the frames are unwound, in
+                 * the pool the label runs in. */
                 if (fired_cond == COND_SYNTAX &&
                     wk_t->wkbi_last_condition != NULL &&
-                    wk_t->wkbi_last_condition->valid)
-                {
-                    char rc_text[12];
-                    Lstr rc_val;
-                    rc_val.pstr = (unsigned char *)rc_text;
-                    rc_val.len = (size_t)i32toa(
-                        wk_t->wkbi_last_condition->code, rc_text);
-                    rc_val.maxlen = rc_val.len;
-                    rc_val.type = LSTRING_TY;
-                    if (vpool_set_buf(vpool, "RC", 2, &rc_val, 0, 0) !=
+                    wk_t->wkbi_last_condition->valid &&
+                    vm_set_rc(vpool, wk_t->wkbi_last_condition->code) !=
                         VPOOL_OK)
-                    {
-                        vm_rc = IRXBC_ERR_STOR;
-                        goto done;
-                    }
+                {
+                    vm_rc = IRXBC_ERR_STOR;
+                    goto done;
+                }
+                if ((fired_cond == COND_ERROR ||
+                     fired_cond == COND_FAILURE) &&
+                    vm_set_rc(vpool, CMD_RC_NOT_FOUND) != VPOOL_OK)
+                {
+                    vm_rc = IRXBC_ERR_STOR;
+                    goto done;
                 }
             }
             fired_cond = 0;

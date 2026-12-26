@@ -359,6 +359,19 @@
 #define OP_RAISE 0xA0 /* 2 bytes: op + errnum:u8                     */
 
 /* ================================================================== */
+/*  OP_COMMAND (#342)                                                 */
+/*                                                                    */
+/*  A command clause: pop the command string and pass it to the host   */
+/*  environment -- the one named by env_sym ("ADDRESS env expr"), or  */
+/*  the current one (CMD_ENV_CURRENT).  Commands are not routed yet   */
+/*  (#343): every one sets RC to -3 and raises FAILURE, and env_sym   */
+/*  is not read.                                                      */
+/* ================================================================== */
+
+#define OP_COMMAND      0xA1   /* 3 bytes: op + env_sym:u16           */
+#define CMD_ENV_CURRENT 0xFFFF /* env_sym of a bare command clause    */
+
+/* ================================================================== */
 /*  Per-opcode size in bytes (including the opcode byte itself)       */
 /* ================================================================== */
 
@@ -398,6 +411,7 @@
      ((op) == OP_SIGNAL_OFF)   ? 2 :         \
      ((op) == OP_TRACE_SET)    ? 2 :         \
      ((op) == OP_ADDRESS_SET)  ? 3 :         \
+     ((op) == OP_COMMAND)      ? 3 :         \
      ((op) == OP_SET_NUMERIC)  ? 2 :         \
      ((op) == OP_RAISE)        ? 2 :         \
      1)
