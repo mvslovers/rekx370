@@ -2014,7 +2014,7 @@ static int command_failed(struct irx_parser *p, const Lstr *cmd, int line)
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
     char rc_text[12];
     char sigl_text[12];
-    int rc_len = sprintf(rc_text, "%d", CMD_RC_NOT_FOUND);
+    int rc_len = snprintf(rc_text, sizeof(rc_text), "%d", CMD_RC_NOT_FOUND);
 
     if (set_var_str(p, "RC", 2, rc_text, rc_len) != IRXPARS_OK)
     {
@@ -2044,7 +2044,7 @@ static int command_failed(struct irx_parser *p, const Lstr *cmd, int line)
     signal_unwind(p);
 
     /* RC and SIGL belong to the variables the label runs with. */
-    int sigl_len = sprintf(sigl_text, "%d", line);
+    int sigl_len = snprintf(sigl_text, sizeof(sigl_text), "%d", line);
     if (set_var_str(p, "RC", 2, rc_text, rc_len) != IRXPARS_OK ||
         set_var_str(p, "SIGL", 4, sigl_text, sigl_len) != IRXPARS_OK)
     {
