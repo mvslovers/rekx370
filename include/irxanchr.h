@@ -68,8 +68,9 @@
 /*  exactly as long as an environment does (or as long as somebody    */
 /*  else holds the module, as IKJEFTRX does for a TSO session).       */
 /*  A LOAD belongs to the task that issued it: when another task      */
-/*  terminates the environment, the creating task's LOAD stays until  */
-/*  that task ends.                                                   */
+/*  terminates the environment, the creating task's LOADs -- of       */
+/*  IRXANCHR and of the replaceable routines -- stay until that task  */
+/*  ends.                                                             */
 /*                                                                    */
 /*  Note: envblock_ptr and tcb_ptr in irxanchr_entry_t are uint32_t   */
 /*  (not void*) so sizeof(irxanchr_entry_t) == 40 holds on both       */
@@ -221,14 +222,20 @@ int irx_anchor_free_slot(void *envblock) asm("ANCHFREE");
 irxanchr_entry_t *irx_anchor_find_by_envblock(void *envblock) asm("ANCHFENV");
 irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb) asm("ANCHFTCB");
 
-/* Return the slot of the newest TSO-attached environment that is older
- * than token: the highest token below it among the occupied slots with
+/* The environment published in slot, NULL when the slot is free or only
+ * reserved.  Another task may free and claim the slot at any time: this
+ * reads envblock_ptr exactly once, and a caller works with the returned
+ * value, never with a second read of the slot. */
+struct envblock *irx_anchor_envblock(const irxanchr_entry_t *slot) asm("ANCHEB");
+
+/* Return the newest TSO-attached environment that is older than token:
+ * the highest token below it among the occupied slots with
  * IRXANCHR_FLAG_TSO_ATTACHED. Returns NULL when there is none.
  *
  * Used exclusively by irx_init_term() to compute the ECTENVBK rollback
  * target (IRXPROBE Phase α, CON-14).  It takes the token and not the
  * terminating slot, which may already belong to somebody else. */
-irxanchr_entry_t *irx_anchor_find_previous_used(uint32_t token) asm("ANCHFPRV");
+struct envblock *irx_anchor_find_previous_used(uint32_t token) asm("ANCHFPRV");
 
 /* LOAD EP=IRXANCHR wrapper; verifies eye-catcher.
  * Returns 0 on success, non-zero on load/validation failure.  Every

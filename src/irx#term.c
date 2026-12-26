@@ -137,6 +137,12 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
     uint32_t my_tcb = my_slot->tcb_ptr;
     int my_is_tso = (my_slot->flags & IRXANCHR_FLAG_TSO_ATTACHED) != 0;
 
+    /* A DELETE only undoes a LOAD of the same task: issued by another
+     * task it would take away the hold of one of that task's own
+     * environments, and the module would go while that environment
+     * still uses it.  The creator's LOADs are left to its task. */
+    int own_task = my_tcb == term_tcb();
+
     /* Step 2b: let the I/O routine close its files while it is still
      * loaded (#302). */
     term_io(envblock);
@@ -153,7 +159,8 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
      * routine it LOADs (IRXUID, IRXMSGID, IRXINOUT, #255), so the copy
      * records what is actually wired and never asks for a DELETE that
      * was never a LOAD.  An environment built by an older IRXINIT has
-     * blank default slots and gets no DELETE for them. */
+     * blank default slots and gets no DELETE for them.  Another task's
+     * LOADs stay with that task (own_task above). */
     {
         struct parmblock *tpb =
             (struct parmblock *)envblock->envblock_parmblock;
@@ -176,7 +183,7 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
             for (int i = 0; i < (int)(sizeof(slots) / sizeof(slots[0])); i++)
             {
                 char rtname[9];
-                if (term_slot_name(slots[i], rtname))
+                if (own_task && term_slot_name(slots[i], rtname))
                 {
                     (void)irx_svc_delete(rtname);
                 }
@@ -203,21 +210,8 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
         struct envblock **ect_slot = ectenvbk_slot();
         if (ect_slot != NULL && *ect_slot == envblock)
         {
-            irxanchr_entry_t *prev = irx_anchor_find_previous_used(my_token);
-            if (prev != NULL)
-            {
-#ifndef __MVS__
-                void *full_ptr = NULL;
-                memcpy(&full_ptr, prev->rsvd1, sizeof(void *));
-                *ect_slot = (struct envblock *)full_ptr;
-#else
-                *ect_slot = (struct envblock *)(unsigned long)prev->envblock_ptr;
-#endif
-            }
-            else
-            {
-                *ect_slot = NULL;
-            }
+            /* NULL when there is no predecessor. */
+            *ect_slot = irx_anchor_find_previous_used(my_token);
         }
     }
 
@@ -226,11 +220,9 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
     irxstor(RXSMFRE, 0, &p, NULL);
 
     /* Step 6: give back this call's handle, then the environment's own
-     * LOAD of IRXANCHR.  A DELETE only undoes a LOAD of the same task:
-     * issued by another task it would take away the hold of one of that
-     * task's environments, so the creator's LOAD is left to its task. */
+     * LOAD of IRXANCHR (own_task above). */
     irx_anchor_release_handle();
-    if (my_tcb == term_tcb())
+    if (own_task)
     {
         irx_anchor_release_handle();
     }

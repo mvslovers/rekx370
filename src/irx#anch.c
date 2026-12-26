@@ -182,24 +182,27 @@ void irx_anchor_release_handle(void)
 /* Static table mirroring asm/irxanchr.asm for cross-compile testing.
  * Initialised once by irx_anchor_get_handle(). Exposed via
  * _irxanchr_host_buf() so tests can inspect or corrupt the buffer. */
-static uint8_t _host_irxanchr[sizeof(irxanchr_header_t) +
-                              IRXANCHR_TOTAL_SLOTS * 40];
+static struct
+{
+    irxanchr_header_t hdr;
+    irxanchr_entry_t slots[IRXANCHR_TOTAL_SLOTS];
+} _host_irxanchr;
+
 static int _host_irxanchr_ready = 0;
 static int _host_irxanchr_refs = 0;
 
 static void host_anchor_init(void)
 {
-    irxanchr_header_t *hdr = (irxanchr_header_t *)_host_irxanchr;
-    irxanchr_entry_t *slots;
+    irxanchr_header_t *hdr = &_host_irxanchr.hdr;
+    irxanchr_entry_t *slots = _host_irxanchr.slots;
 
-    memset(_host_irxanchr, 0, sizeof(_host_irxanchr));
+    memset(&_host_irxanchr, 0, sizeof(_host_irxanchr));
     memcpy(hdr->id, IRXANCHR_EYECATCHER, 8);
     memcpy(hdr->version, IRXANCHR_VERSION, 4);
     hdr->total = IRXANCHR_TOTAL_SLOTS;
     hdr->used = 0;
     hdr->length = 40;
 
-    slots = (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
     slots[0].envblock_ptr = IRXANCHR_SLOT_SENTINEL; /* permanent sentinel — Slot 0 */
     slots[2].envblock_ptr = IRXANCHR_SLOT_SENTINEL; /* permanent sentinel — Slot 2 */
 
@@ -212,7 +215,7 @@ void *_irxanchr_host_buf(void)
     {
         host_anchor_init();
     }
-    return (void *)_host_irxanchr;
+    return (void *)&_host_irxanchr;
 }
 
 int irx_anchor_get_handle(irxanchr_header_t **out_anchor)
@@ -225,11 +228,11 @@ int irx_anchor_get_handle(irxanchr_header_t **out_anchor)
     {
         host_anchor_init();
     }
-    if (memcmp(_host_irxanchr, IRXANCHR_EYECATCHER, 8) != 0)
+    if (memcmp(_host_irxanchr.hdr.id, IRXANCHR_EYECATCHER, 8) != 0)
     {
         return IRX_ANCHOR_RC_BAD_EYE;
     }
-    *out_anchor = (irxanchr_header_t *)_host_irxanchr;
+    *out_anchor = &_host_irxanchr.hdr;
     __sync_add_and_fetch(&_host_irxanchr_refs, 1);
     return IRX_ANCHOR_RC_OK;
 }
@@ -253,10 +256,23 @@ static irxanchr_entry_t *anchor_slots(irxanchr_header_t *hdr)
     return (irxanchr_entry_t *)((char *)hdr + sizeof(irxanchr_header_t));
 }
 
-static int anchor_slot_live(const irxanchr_entry_t *slot)
+struct envblock *irx_anchor_envblock(const irxanchr_entry_t *slot)
 {
-    return slot->envblock_ptr != IRXANCHR_SLOT_FREE &&
-           slot->envblock_ptr != IRXANCHR_SLOT_SENTINEL;
+    /* volatile: one load, never repeated by the compiler. */
+    uint32_t ebptr = *(const volatile uint32_t *)&slot->envblock_ptr;
+
+    if (ebptr == IRXANCHR_SLOT_FREE || ebptr == IRXANCHR_SLOT_SENTINEL)
+    {
+        return NULL;
+    }
+#ifdef __MVS__
+    return (struct envblock *)(unsigned long)ebptr;
+#else
+    /* envblock_ptr truncates a host pointer; see irx_anchor_alloc_slot. */
+    void *full_ptr = NULL;
+    memcpy(&full_ptr, slot->rsvd1, sizeof(void *));
+    return (struct envblock *)full_ptr;
+#endif
 }
 
 /* Reserve a free slot for this task: FREE -> SENTINEL.  Every reader
@@ -292,7 +308,10 @@ static void anchor_raise(uint32_t *word, uint32_t value)
 }
 
 /* Claim a slot: first the ones never used, from USED up, then the freed
- * ones below it.  Returns hdr->total when the table is full. */
+ * ones below it.  Returns hdr->total when the table is full.  The scan is
+ * no snapshot: a slot freed behind it while another task takes the last
+ * one ahead of it is missed, and the caller is told the table is full
+ * although fewer than 62 environments are alive. */
 static uint32_t anchor_claim_any(irxanchr_header_t *hdr)
 {
     irxanchr_entry_t *slots = anchor_slots(hdr);
@@ -370,7 +389,8 @@ int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
     /* On the 64-bit cross-compile host, envblock_ptr truncates the
      * pointer to 32 bits.  irx_init_findenvb needs to dereference
      * the envblock to read the RENTRANT flag; stash the full host
-     * pointer in rsvd1[0..sizeof(void*)-1] so it can recover it.
+     * pointer in rsvd1[0..sizeof(void*)-1] so irx_anchor_envblock()
+     * can recover it.
      * rsvd1 is undefined-use reserved space — this is the only
      * writer and is harmless on any field reset (table_reset clears
      * all slots, including rsvd1). */
@@ -488,7 +508,7 @@ irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb)
 
     for (i = 0; i < hdr->used; i++)
     {
-        if (!anchor_slot_live(&slots[i]))
+        if (irx_anchor_envblock(&slots[i]) == NULL)
         {
             continue;
         }
@@ -505,11 +525,12 @@ irxanchr_entry_t *irx_anchor_find_by_tcb(void *tcb)
     return best;
 }
 
-irxanchr_entry_t *irx_anchor_find_previous_used(uint32_t token)
+struct envblock *irx_anchor_find_previous_used(uint32_t token)
 {
     irxanchr_header_t *hdr;
     irxanchr_entry_t *slots;
-    irxanchr_entry_t *best = NULL;
+    struct envblock *best = NULL;
+    uint32_t best_token = 0;
     uint32_t i;
 
     if (irx_anchor_get_handle(&hdr) != IRX_ANCHOR_RC_OK)
@@ -521,18 +542,18 @@ irxanchr_entry_t *irx_anchor_find_previous_used(uint32_t token)
 
     for (i = 0; i < hdr->used; i++)
     {
-        if (!anchor_slot_live(&slots[i]))
-        {
-            continue;
-        }
-        if (!(slots[i].flags & IRXANCHR_FLAG_TSO_ATTACHED))
+        struct envblock *eb = irx_anchor_envblock(&slots[i]);
+        uint32_t found;
+
+        if (eb == NULL || !(slots[i].flags & IRXANCHR_FLAG_TSO_ATTACHED))
         {
             continue; /* non-TSO env never wrote ECTENVBK */
         }
-        if (slots[i].token < token &&
-            (best == NULL || slots[i].token > best->token))
+        found = slots[i].token;
+        if (found < token && (best == NULL || found > best_token))
         {
-            best = &slots[i];
+            best = eb;
+            best_token = found;
         }
     }
 

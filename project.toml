@@ -607,15 +607,17 @@ sources = ["test/tstleak.c", "test/trxcall.asm", "test/trxldc.asm"]
 # TSTCONC - GitHub #217: subtasks of one address space create and
 # terminate environments at the same time, through the production
 # modules, and then claim and free table slots as fast as they can with
-# the anchor code. PARM: iterations per task. A real race needs two
-# CPUs.
+# the anchor code. Last, one task terminates an environment of another.
+# PARM: iterations per task. A real race needs two CPUs.  The two assembler stubs stay last: listed before the C
+# sources they end a text block, and ld370 1.6.5 then writes that block
+# short, without one of them.
 # ---------------------------------------------------------------
 [[test]]
 name = "TSTCONC"
 rent = false
 reus = false
 host = false
-sources = ["test/tstconc.c", "test/trxcall.asm", "test/trxldc.asm", "src/irx#anch.c", "src/irx#svc.c"]
+sources = ["test/tstconc.c", "src/irx#anch.c", "src/irx#svc.c", "test/trxcall.asm", "test/trxldc.asm"]
 
 # ---------------------------------------------------------------
 # TSTINIT - WP-I1c.1 IRXINIT INITENVB C-Core unit tests.

@@ -52,13 +52,13 @@ static __attribute__((unused)) int irxmod_init_call(const struct irxmod *m, cons
     unsigned vlist[7];
 
     *reason = 0;
-    vlist[0] = (unsigned)fcode;
-    vlist[1] = (unsigned)&parmmod;
-    vlist[2] = (unsigned)&parmblock;
-    vlist[3] = (unsigned)&userfield;
-    vlist[4] = (unsigned)&reserved;
-    vlist[5] = (unsigned)envp;
-    vlist[6] = (unsigned)reason | 0x80000000U;
+    vlist[0] = (unsigned)(unsigned long)fcode;
+    vlist[1] = (unsigned)(unsigned long)&parmmod;
+    vlist[2] = (unsigned)(unsigned long)&parmblock;
+    vlist[3] = (unsigned)(unsigned long)&userfield;
+    vlist[4] = (unsigned)(unsigned long)&reserved;
+    vlist[5] = (unsigned)(unsigned long)envp;
+    vlist[6] = (unsigned)(unsigned long)reason | 0x80000000U;
     return trx_callv(m->init, vlist);
 }
 
@@ -90,16 +90,16 @@ static __attribute__((unused)) int irxmod_exec(const struct irxmod *m, struct en
     int rexx_rc = 0;
     unsigned vlist[10];
 
-    vlist[0] = (unsigned)&execblk;
-    vlist[1] = (unsigned)&argtable;
-    vlist[2] = (unsigned)&flags;
-    vlist[3] = (unsigned)&instblk;
-    vlist[4] = (unsigned)&reserved;
-    vlist[5] = (unsigned)&evalblk;
-    vlist[6] = (unsigned)&workarea;
-    vlist[7] = (unsigned)&userfield;
-    vlist[8] = (unsigned)&envblk;
-    vlist[9] = (unsigned)&rexx_rc | 0x80000000U;
+    vlist[0] = (unsigned)(unsigned long)&execblk;
+    vlist[1] = (unsigned)(unsigned long)&argtable;
+    vlist[2] = (unsigned)(unsigned long)&flags;
+    vlist[3] = (unsigned)(unsigned long)&instblk;
+    vlist[4] = (unsigned)(unsigned long)&reserved;
+    vlist[5] = (unsigned)(unsigned long)&evalblk;
+    vlist[6] = (unsigned)(unsigned long)&workarea;
+    vlist[7] = (unsigned)(unsigned long)&userfield;
+    vlist[8] = (unsigned)(unsigned long)&envblk;
+    vlist[9] = (unsigned)(unsigned long)&rexx_rc | 0x80000000U;
     return trx_callv(m->exec, vlist);
 }
 

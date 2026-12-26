@@ -438,6 +438,7 @@ static void test_9_age_by_token(void)
     uint32_t tok = 0;
     irxanchr_entry_t *slots;
     irxanchr_entry_t *e;
+    struct envblock *eb;
     int i;
 
     printf("--- Test 9: age is the token, not the slot number\n");
@@ -460,12 +461,22 @@ static void test_9_age_by_token(void)
           "T9: the newest env sits in slot 1, below the older one");
     CHECK(tok_new > tok_last, "T9: and has the higher token");
 
-    e = irx_anchor_find_previous_used(tok_new);
-    CHECK(e != NULL && e->envblock_ptr == (uint32_t)(unsigned long)ENV(51),
+    eb = irx_anchor_find_previous_used(tok_new);
+    CHECK(eb == (struct envblock *)ENV(51),
           "T9: predecessor of slot 1 is the older env in slot 63");
 
-    e = irx_anchor_find_previous_used(tok_last);
-    CHECK(e == NULL, "T9: the oldest TSO env has no predecessor");
+    eb = irx_anchor_find_previous_used(tok_last);
+    CHECK(eb == NULL, "T9: the oldest TSO env has no predecessor");
+
+    CHECK(slots != NULL &&
+              irx_anchor_envblock(&slots[1]) == (struct envblock *)ENV(52),
+          "T9: a published slot yields its environment");
+    CHECK(slots != NULL && irx_anchor_envblock(&slots[0]) == NULL,
+          "T9: a reserved slot yields none");
+    irx_anchor_free_slot(ENV(52));
+    CHECK(slots != NULL && irx_anchor_envblock(&slots[1]) == NULL,
+          "T9: a freed slot yields none");
+    irx_anchor_alloc_slot(ENV(52), TCB(1), /*is_tso=*/1, &tok_new);
 
     e = irx_anchor_find_by_tcb(TCB(1));
     CHECK(e != NULL && e->envblock_ptr == (uint32_t)(unsigned long)ENV(52),

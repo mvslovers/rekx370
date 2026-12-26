@@ -541,7 +541,7 @@ The IRXTERM load module runs `irxterm()` (`src/irx#term.c`), the mirror of §6.3
 1. Check the address against IRXANCHR, then the eye-catcher. An address that is not a live environment ends with RC 20 and nothing is freed, so a second IRXTERM for one environment is harmless
 2. Call the I/O routine with RXFTERM while the work block still exists
 3. Free the work block with its pooled strings, the lstring allocator and the block of the last condition; free SUBCOMTB
-4. `irx_init_term()`: DELETE the replaceable routines IRXINIT LOADed, free IRXEXTE, MODNAMET and PARMBLOCK
+4. `irx_init_term()`: DELETE the replaceable routines IRXINIT LOADed, free IRXEXTE, MODNAMET and PARMBLOCK. No DELETE when another task than the creating one terminates the environment (§6.5)
 5. Release the IRXANCHR slot — before the ENVBLOCK is freed
 6. Anchor cleanup (see §6.1) for TSO environments
 7. Free the ENVBLOCK
@@ -555,11 +555,11 @@ IRXANCHR is a 64-slot table in a load module of its own; slots 0 and 2 are never
 
 **Slots.** Unused slots are taken first, from the high-water mark up; when none is left, freed slots are used again. A slot number therefore says nothing about the age of an environment. Every allocation gets the next token of the address space, and everything that needs "newer" or "older" compares tokens: `irx_anchor_find_by_tcb`, FINDENVB, the ECTENVBK rollback, and `FINDENV` in `tso/IKJCT437.ASM`.
 
-**Several tasks.** A slot is claimed with CS (free → sentinel, which every reader skips), filled, and published by storing the ENVBLOCK address last. The token counter and the high-water mark are updated with CS as well. The CS is `irx_svc_cas()` (`src/irx#svc.c`): IRXINIT and IRXTERM link no libc370 services (#298).
+**Several tasks.** A slot is claimed with CS (free → sentinel, which every reader skips), filled, and published by storing the ENVBLOCK address last. A reader loads that word once (`irx_anchor_envblock`) and works with the value: the slot may be freed and claimed again at any time. The token counter and the high-water mark are updated with CS as well. The CS is `irx_svc_cas()` (`src/irx#svc.c`): IRXINIT and IRXTERM link no libc370 services (#298).
 
 **How long the table lives.** Each environment holds one LOAD of IRXANCHR from IRXINIT to the end of IRXTERM; every other access gives its own LOAD back (`irx_anchor_release_handle`). The table exists as long as an environment does, or as long as somebody else holds the module (IKJEFTRX for a TSO session). When the last one is gone the module is deleted and the next IRXINIT starts with an empty table. Two limits follow from LOAD/DELETE being counted per task:
 
-- When a task other than the creating one terminates an environment, no DELETE is issued for it — it would take away the hold of one of the terminating task's own environments. The creator's LOAD goes when that task ends.
+- When a task other than the creating one terminates an environment, no DELETE is issued for it, neither of IRXANCHR nor of the replaceable routines — it would take away the hold of one of the terminating task's own environments. The creator's LOADs go when that task ends.
 - A task that ends without IRXTERM leaves its entry in the table (#341).
 
 ---

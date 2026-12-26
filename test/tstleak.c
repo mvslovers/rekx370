@@ -138,7 +138,7 @@ static unsigned free_storage(void)
         {
             break;
         }
-        areas[n].addr = (unsigned)p;
+        areas[n].addr = (unsigned)(unsigned long)p;
         areas[n].len = size;
         total += size;
         hi = size + 8;
@@ -270,10 +270,11 @@ static void measure(const char *name, int run_exec, int own_io, int hold,
         end_env(held);
     }
 
-    sprintf(msg, "%s, hold=%d: no storage lost over %d environments", name,
-            hold, n);
+    snprintf(msg, sizeof(msg),
+             "%s, hold=%d: no storage lost over %d environments", name, hold, n);
     CHECK(before == after, msg);
-    sprintf(msg, "%s, hold=%d: every call ends as expected", name, hold);
+    snprintf(msg, sizeof(msg), "%s, hold=%d: every call ends as expected", name,
+             hold);
     CHECK(errors == 0, msg);
 }
 
