@@ -61,13 +61,10 @@ static void dump_ppaflag(void)
         return;
     }
     unsigned char f = (unsigned char)ppa->ppaflag;
-    printf("  ppaflag        = 0x%02X  [TSOFG=%d TSOBG=%d TIN=%d TOUT=%d TERR=%d]\n",
+    printf("  ppaflag        = 0x%02X  [TSOFG=%d TSOBG=%d]\n",
            f,
            (f & PPAFLAG_TSOFG) ? 1 : 0,
-           (f & PPAFLAG_TSOBG) ? 1 : 0,
-           (f & PPAFLAG_TIN) ? 1 : 0,
-           (f & PPAFLAG_TOUT) ? 1 : 0,
-           (f & PPAFLAG_TERR) ? 1 : 0);
+           (f & PPAFLAG_TSOBG) ? 1 : 0);
 #else
     printf("  ppaflag        = N/A (host build)\n");
 #endif
