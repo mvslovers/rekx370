@@ -232,7 +232,8 @@ int irx_anchor_get_handle(irxanchr_header_t **out_anchor)
     {
         return IRX_ANCHOR_RC_BAD_EYE;
     }
-    *out_anchor = &_host_irxanchr.hdr;
+    /* The address of the whole table: the slots are reached through it. */
+    *out_anchor = (irxanchr_header_t *)(void *)&_host_irxanchr;
     __sync_add_and_fetch(&_host_irxanchr_refs, 1);
     return IRX_ANCHOR_RC_OK;
 }
