@@ -21,6 +21,7 @@
 /*       entry (host)                                                  */
 /*   13. An entry found by TCB address is used only by the task that   */
 /*       created it (host)                                             */
+/*   14. No slot shows a token before its ENQ is held (host)           */
 /*                                                                    */
 /*  Cross-compile build:                                              */
 /*    gcc -I include -I contrib/lstring370-0.1.0-dev/include \        */
@@ -682,6 +683,52 @@ static void test_13_own_entry(void)
 #endif
 }
 
+#ifndef __MVS__
+static const irxanchr_entry_t *probe_slots;
+static int probe_calls;
+static int probe_early;
+
+/* What a task sees that looks at the table while another one is about to
+ * take the ENQ of a new entry. */
+static void probe_token(const uint32_t rname[2])
+{
+    int i;
+
+    probe_calls++;
+    for (i = 0; i < IRXANCHR_TOTAL_SLOTS; i++)
+    {
+        probe_early += probe_slots[i].token == rname[1];
+    }
+}
+#endif
+
+static void test_14_token_after_enq(void)
+{
+#ifndef __MVS__
+    irxanchr_entry_t *e;
+
+    printf("--- Test 14: the token appears only with its ENQ held\n");
+    fresh_table();
+    probe_slots = get_slots();
+    if (probe_slots == NULL)
+    {
+        CHECK(0, "T14: no table");
+        return;
+    }
+    probe_calls = 0;
+    probe_early = 0;
+    _irxsvc_host_on_enq(probe_token);
+    CHECK(alloc_in(1, 90) == IRX_ANCHOR_RC_OK, "T14: alloc returns OK");
+    _irxsvc_host_on_enq(NULL);
+
+    CHECK(probe_calls == 1, "T14: one ENQ for the entry");
+    CHECK(probe_early == 0, "T14: no slot carried the token before it");
+    e = irx_anchor_find_by_envblock(ENV(90));
+    CHECK(e != NULL && e->token == 1 && e->rsvd2 == IRXANCHR_ENQ_HELD,
+          "T14: then the entry has token and ENQ mark");
+#endif
+}
+
 /* ------------------------------------------------------------------ */
 /*  Main                                                               */
 /* ------------------------------------------------------------------ */
@@ -711,6 +758,7 @@ int main(void)
     test_11_reclaim();
     test_12_same_address();
     test_13_own_entry();
+    test_14_token_after_enq();
 
     irx_anchor_table_reset();
     irx_anchor_release_handle();

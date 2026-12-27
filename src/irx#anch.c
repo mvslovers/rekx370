@@ -461,8 +461,10 @@ int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
 {
     irxanchr_header_t *hdr;
     irxanchr_entry_t *slot;
+    volatile irxanchr_entry_t *entry;
     uint32_t reserved = IRXANCHR_SLOT_SENTINEL;
     uint32_t rname[2];
+    uint32_t token;
     uint32_t i;
     int rc;
 
@@ -503,18 +505,26 @@ int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
      * flags=0x00000000 — slot occupancy is tracked via envblock_ptr,
      * not via this bit. */
     /* token counter @ header+0x18 */
-    slot->token = anchor_next_token((uint32_t *)(void *)hdr->reserved);
+    token = anchor_next_token((uint32_t *)(void *)hdr->reserved);
     slot->tcb_ptr = (uint32_t)(unsigned long)tcb;
     slot->flags = is_tso ? IRXANCHR_FLAG_TSO_ATTACHED : 0U;
 
     /* The sign of life of this task, held before the entry is published.
      * MINE happens after irx_anchor_table_reset() handed out a token
-     * again.  Without the ENQ the slot is never taken over. */
-    anchor_rname(hdr, slot->token, rname);
+     * again.  Without the ENQ the slot is never taken over.
+     *
+     * The ENQ comes before the token is stored.  anchor_reclaim() in
+     * another task asks about the token it reads here.  A new token
+     * without its ENQ would pass for that of an ended task, and a slot
+     * refilled with the same ENVBLOCK address would be taken from a
+     * living one.  Volatile keeps the mark ahead of the token. */
+    anchor_rname(hdr, token, rname);
     rc = irx_svc_enq(rname);
-    slot->rsvd2 = (rc == IRX_SVC_ENQ_OK || rc == IRX_SVC_ENQ_MINE)
-                      ? IRXANCHR_ENQ_HELD
-                      : 0U;
+    entry = slot;
+    entry->rsvd2 = (rc == IRX_SVC_ENQ_OK || rc == IRX_SVC_ENQ_MINE)
+                       ? IRXANCHR_ENQ_HELD
+                       : 0U;
+    entry->token = token;
 #ifndef __MVS__
     /* On the 64-bit cross-compile host, envblock_ptr truncates the
      * pointer to 32 bits.  irx_init_findenvb needs to dereference
@@ -531,7 +541,7 @@ int irx_anchor_alloc_slot(void *envblock, void *tcb, int is_tso,
 #endif
 
     anchor_raise(&hdr->used, i + 1U);
-    *out_token = slot->token;
+    *out_token = token;
 
     /* Publish.  CS rather than a store, so that the compiler cannot
      * move it ahead of the fields above. */

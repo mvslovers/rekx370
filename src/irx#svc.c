@@ -230,6 +230,12 @@ static struct
 } host_enq[HOST_ENQ_MAX];
 
 static uint32_t host_task = 1;
+static void (*host_enq_probe)(const uint32_t rname[2]);
+
+void _irxsvc_host_on_enq(void (*probe)(const uint32_t rname[2]))
+{
+    host_enq_probe = probe;
+}
 
 void _irxsvc_host_set_task(uint32_t task)
 {
@@ -274,8 +280,13 @@ int irx_svc_enq_test(const uint32_t rname[2])
 
 int irx_svc_enq(const uint32_t rname[2])
 {
-    int rc = irx_svc_enq_test(rname);
+    int rc;
 
+    if (host_enq_probe != 0)
+    {
+        host_enq_probe(rname);
+    }
+    rc = irx_svc_enq_test(rname);
     if (rc != IRX_SVC_ENQ_OK)
     {
         return rc;

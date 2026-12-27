@@ -62,6 +62,9 @@ void irx_svc_deq(const uint32_t rname[2]) asm("IRXSVDQ");
  * task, which releases what it holds. */
 void _irxsvc_host_set_task(uint32_t task);
 void _irxsvc_host_end_task(uint32_t task);
+/* Call probe before every irx_svc_enq(), NULL to stop: what another
+ * task would see at that moment. */
+void _irxsvc_host_on_enq(void (*probe)(const uint32_t rname[2]));
 #endif
 
 #ifdef __MVS__
