@@ -291,6 +291,11 @@ static const char *const s_rec200[] = {"x = down(200)", "exit",
                                        "  if k <= 0 then return 0",
                                        "  return down(k - 1) + 1", NULL};
 static const char *const s_error[] = {"x = 1/0", NULL};
+/* The run ends inside a PROCEDURE; QUEUE sends the exec to the token
+ * walk, which has to give back the routine's variables then (#342). */
+static const char *const s_procexit[] = {"queue 'x'", "call sub 'a'", "exit",
+                                         "sub: procedure", "  x = 1",
+                                         "  exit", NULL};
 static const char *const s_say[] = {"say 'TSTLEAK default I/O'", NULL};
 
 enum
@@ -316,6 +321,7 @@ static void part_leak(void)
         {"proc50", s_proc50, 0},
         {"rec200", s_rec200, 0},
         {"error", s_error, 1},
+        {"procexit", s_procexit, 0},
     };
 
     int i;

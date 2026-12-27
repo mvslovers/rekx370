@@ -1981,9 +1981,26 @@ static void call_frame_leave(struct irx_parser *p, struct irx_exec_frame *f)
     p->call_argc = f->saved_argc;
 }
 
-/* SIGNAL, and a trapped condition, leave every active routine, DO, IF
- * and SELECT, as the bytecode path does (trap_jump in irx#bvm.c). */
+/* SIGNAL, and a trapped condition, end the pending DO and SELECT of the
+ * current routine; the routine itself stays active (SC28-1883-0 p.62,
+ * p.150).  The bytecode path leaves all routines (#351). */
 static void signal_unwind(struct irx_parser *p)
+{
+    struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
+
+    if (es == NULL)
+    {
+        return;
+    }
+    while (es->top > 0 && es->frames[es->top - 1].frame_type != FRAME_CALL)
+    {
+        es->top--;
+    }
+}
+
+/* The run is over: leave the routines that are still active, after EXIT
+ * or an error inside them. */
+static void leave_all_routines(struct irx_parser *p)
 {
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
 
@@ -2182,7 +2199,6 @@ static int kw_procedure(struct irx_parser *p)
 
     /* Mark PROCEDURE as executed for this CALL frame. */
     f->procedure_allowed = 0;
-    f->has_procedure = 1;
 
     /* Create an isolated child variable pool. */
     child = vpool_create(p->alloc, p->vpool);
@@ -2193,6 +2209,7 @@ static int kw_procedure(struct irx_parser *p)
 
     /* Save caller's pool and switch to child pool. */
     f->saved_vpool = p->vpool;
+    f->has_procedure = 1;
     p->vpool = child;
 
     /* Parse optional EXPOSE keyword and variable list. */
@@ -5504,6 +5521,7 @@ void irx_pars_cleanup(struct irx_parser *p)
     {
         return;
     }
+    leave_all_routines(p);
     irx_ctrl_cleanup(p);
     Lfree(p->alloc, &p->result);
 

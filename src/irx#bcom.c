@@ -749,7 +749,7 @@ static int add_const(struct bcom_ctx *ctx, const char *text, int len)
     int rc = tbl_grow(ctx, &tbl, &ctx->const_cap, ctx->const_count,
                       ctx->const_count + 1, IRXBC_ENTRY_SIZE, BCOM_TBL_INIT,
                       BCOM_MAX_CONSTS);
-    ctx->consts = (char(*)[IRXBC_ENTRY_SIZE])tbl;
+    ctx->consts = (char (*)[IRXBC_ENTRY_SIZE])tbl;
     if (rc != IRXBC_OK)
     {
         return -1;
@@ -784,7 +784,7 @@ static int add_sym(struct bcom_ctx *ctx, const char *name)
     int rc = tbl_grow(ctx, &tbl, &ctx->sym_cap, ctx->sym_count,
                       ctx->sym_count + 1, IRXBC_ENTRY_SIZE, BCOM_TBL_INIT,
                       BCOM_MAX_SYMS);
-    ctx->syms = (char(*)[IRXBC_ENTRY_SIZE])tbl;
+    ctx->syms = (char (*)[IRXBC_ENTRY_SIZE])tbl;
     if (rc != IRXBC_OK)
     {
         return -1;

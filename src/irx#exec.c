@@ -738,7 +738,6 @@ int irx_exec_run(const char *source, int source_len,
     }
 
 cleanup:
-    irx_ctrl_cleanup(&parser);
     irx_pars_cleanup(&parser);
     if (vpool != NULL)
     {

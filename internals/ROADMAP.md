@@ -219,6 +219,9 @@ Open items:
 - **WP-CPS-09a-FU** — SIGNAL/CALL condition-trap *activation*. `SIGNAL ON`
   raises NOVALUE, SYNTAX, ERROR and FAILURE (the last two since #342), with RC
   and SIGL; open are CALL ON/OFF, HALT, NOTREADY and CONDITION() (#284).
+- **#351** — `SIGNAL` and a trapped condition leave all routines on the
+  bytecode path; SC28-1883-0 p.62 and p.150 keep the current one active, as
+  the token walk does.
 - **Token-walk's own defects** — discovered while building bytecode equivalence
   tests. The token-walk is *not* a gold standard; it is wrong in several places
   where the bytecode is right (the true reference is SC28-1883-0):

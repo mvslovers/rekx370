@@ -379,6 +379,9 @@ All SIGNAL forms that transfer control clear the eval stack, unwind all active
 call frames (restoring isolated variable scopes created by `OP_PROC`), close
 any active PARSE frame, set SIGL, and jump to the handler label.
 
+Leaving the call frames differs from SC28-1883-0 p.62 and p.150, which keep the
+current routine active; #351 tracks it.  The token walk follows the manual.
+
 Labels must be defined somewhere in the bytecode stream via `OP_LABEL`.  The
 VM pre-scans for `OP_LABEL` at startup and builds `label_pc[sym_idx]`.
 

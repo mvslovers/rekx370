@@ -701,7 +701,7 @@ All SAA Procedures Language functions must be implemented: ABBREV, ABS, ADDRESS,
 | NOVALUE | Reference to an uninitialized variable (SIGNAL ON NOVALUE) |
 | SYNTAX | Language syntax error during execution |
 
-**SIGNAL ON:** transfers control to a label (like GOTO). Any active DO/SELECT structures are terminated.
+**SIGNAL ON:** transfers control to a label (like GOTO). Any active DO/SELECT structures of the current routine are terminated; the routine stays active (SC28-1883-0 p.62, p.150). The bytecode path still leaves all routines (#351).
 
 **CALL ON:** calls a label as a subroutine. Surrounding structures remain intact.
 
@@ -723,7 +723,9 @@ evaluates the expression, sets RC to -3 and raises FAILURE, or ERROR while
 FAILURE has no trap (#342).
 
 The frozen token walk (CON-18) traps ERROR and FAILURE only, which a command
-raises there too, and sets SIGL on CALL and on such a trap.
+raises there too, and sets SIGL on CALL and on such a trap.  Its SIGNAL and
+traps end the DO and SELECT of the current routine only, so RC and SIGL go to
+the variables of that routine and RETURN goes back to the caller.
 
 The condition reporting infrastructure (wkbi_last_condition slot, error codes in include/irxcond.h) is established as part of WP-20 (see section 7.3.4). The full trap handler mechanism comes in WP-61.
 
