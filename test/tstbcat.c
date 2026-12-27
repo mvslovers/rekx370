@@ -25,7 +25,9 @@
 /*    4. ADDRESS() and TRACE() behind another term are function calls  */
 /*       and stay on the bytecode path (rekx370#355);                  */
 /*    5. a variable named like a keyword is an ordinary symbol unless  */
-/*       the instruction reserves it, on both paths (rekx370#366).     */
+/*       the instruction reserves it, on both paths (rekx370#366);     */
+/*    6. once a WHEN has matched, nothing else runs up to the END of   */
+/*       its SELECT, on both paths (rekx370#370).                      */
 /*                                                                    */
 /*  Cross-compile build (Linux/gcc):                                  */
 /*    LSTR="-I contrib/lstring370-0.1.0-dev/include"                  */
@@ -605,6 +607,145 @@ static void test_sub_keywords(struct envblock *env)
     both_fail(env, "select; when 1 then say 'a'", "SELECT without END");
 }
 
+/* Once a WHEN has matched, nothing runs up to the END of its SELECT. */
+static void test_select_after_match(struct envblock *env)
+{
+    printf("\n[SELECT: behind the WHEN that matched]\n");
+
+    /* The example of the issue. */
+    both_exact(env,
+               "select\n  when 1 then say 'w'\n  otherwise\n    say 'o1'\n"
+               "    say 'o2'\n    say 'o3'\nend\nsay 'z'",
+               "w\nz\n", "OTHERWISE list");
+    both_exact(env,
+               "select; when 1 then say 'w'; otherwise; say 'o1'; say 'o2';"
+               " say 'o3'; end; say 'z'",
+               "w\nz\n", "OTHERWISE list on one line");
+
+    /* Further WHENs behind the one that matched. */
+    both_exact(env,
+               "select\n  when 1 then say 'a'\n  when 1 then say 'b'\n"
+               "  otherwise\n    say 'o1'\n    say 'o2'\nend\nsay 'z'",
+               "a\nz\n", "first of two WHEN");
+    both_exact(env,
+               "select; when 1 then say 'a'; when 1 then say 'b'; otherwise;"
+               " say 'o1'; say 'o2'; end; say 'z'",
+               "a\nz\n", "first of two WHEN on one line");
+    both_exact(env,
+               "select\n  when 1 then say 'a'\n  when 1 then say 'b'\n"
+               "  when 1 then say 'c'\n  otherwise\n    say 'o1'\n"
+               "    say 'o2'\nend\nsay 'z'",
+               "a\nz\n", "first of three WHEN");
+    both_exact(env,
+               "select\n  when 0 then say 'a'\n  when 1 then say 'b'\n"
+               "  when 1 then say 'c'\n  otherwise\n    say 'o1'\nend\n"
+               "say 'z'",
+               "b\nz\n", "second of three WHEN");
+    both_exact(env,
+               "select\n  when 1 then\n    say 'a'\n  when 1 then\n"
+               "    say 'b'\nend\nsay 'z'",
+               "a\nz\n", "no OTHERWISE, THEN at a line end");
+    both_exact(env,
+               "select\n  when 1 then say 'a'\n  when 1/0 then say 'b'\n"
+               "end\nsay 'z'",
+               "a\nz\n", "later condition is not evaluated");
+
+    /* DO blocks in the matched and in the skipped branches. */
+    both_exact(env,
+               "select\n  when 1 then do\n    say 'a1'\n    say 'a2'\n"
+               "  end\n  when 1 then say 'b'\n  otherwise\n    say 'o1'\n"
+               "    say 'o2'\nend\nsay 'z'",
+               "a1\na2\nz\n", "DO in the matched WHEN");
+    both_exact(env,
+               "select\n  when 1 then say 'a'\n  when 1 then do\n"
+               "    say 'b1'\n    say 'b2'\n  end\n  otherwise do\n"
+               "    say 'o1'\n    say 'o2'\n  end\nend\nsay 'z'",
+               "a\nz\n", "DO in the skipped WHEN");
+    both_exact(env,
+               "select; when 1 then say 'a'; when 1 then do; say 'b1';"
+               " say 'b2'; end; end; say 'z'",
+               "a\nz\n", "DO in the skipped WHEN on one line");
+
+    /* No WHEN matched: all of the OTHERWISE list runs. */
+    both_exact(env,
+               "select\n  when 0 then say 'w'\n  otherwise\n    say 'o1'\n"
+               "    say 'o2'\n    say 'o3'\nend\nsay 'z'",
+               "o1\no2\no3\nz\n", "no match");
+    both_exact(env,
+               "select; when 0 then say 'w'; otherwise; say 'o1'; say 'o2';"
+               " end; say 'z'",
+               "o1\no2\nz\n", "no match on one line");
+    both_exact(env, "select\n  when 0 then say 'w'\n  otherwise\nend\nsay 'z'",
+               "z\n", "empty OTHERWISE, no match");
+    both_exact(env, "select\n  when 1 then say 'w'\n  otherwise\nend\nsay 'z'",
+               "w\nz\n", "empty OTHERWISE behind a match");
+
+    /* Nested blocks. */
+    both_exact(env,
+               "select\n  when 1 then say 'w'\n  otherwise\n    select\n"
+               "      when 1 then say 'i'\n      otherwise say 'j'\n"
+               "    end\n    do\n      say 'd'\n    end\n    say 'o'\nend\n"
+               "say 'z'",
+               "w\nz\n", "SELECT and DO behind OTHERWISE");
+    both_exact(env,
+               "select\n  when 1 then do\n    select\n"
+               "      when 1 then say 'i'\n      when 1 then say 'j'\n"
+               "      otherwise\n        say 'k'\n        say 'l'\n    end\n"
+               "    do\n      say 'd'\n    end\n  end\n  otherwise\n"
+               "    say 'o1'\n    say 'o2'\nend\nsay 'z'",
+               "i\nd\nz\n", "SELECT and DO in the matched WHEN");
+    both_exact(env,
+               "select\n  when 1 then select\n    when 1 then say 'i'\n"
+               "    otherwise say 'j'\n  end\n  when 1 then say 'b'\n"
+               "  otherwise\n    say 'o1'\n    say 'o2'\nend\nsay 'z'",
+               "i\nz\n", "SELECT as the THEN instruction");
+    both_exact(env,
+               "select\n  when 1 then say 'w'\n  otherwise\n"
+               "    say 'last' end 'x'\n    say 'o2'\nend\nsay 'z'",
+               "w\nz\n", "variable END behind OTHERWISE");
+
+    /* In a loop: the SELECT frame is gone after every pass. */
+    both_exact(env,
+               "do i = 1 to 4\n  say 'i' i\n  select\n"
+               "    when i < 3 then iterate\n    otherwise\n"
+               "      say 'o' i\n      leave\n  end\n  say 'n' i\nend\n"
+               "say 'z' i",
+               "i 1\ni 2\ni 3\no 3\nz 3\n",
+               "ITERATE in WHEN, LEAVE behind OTHERWISE");
+    both_exact(env,
+               "do i = 1 to 3\n  select\n    when i < 3 then say 'w' i\n"
+               "    otherwise\n      say 'o' i\n      leave\n  end\n"
+               "  say 'n' i\nend\nsay 'z' i",
+               "w 1\nn 1\nw 2\nn 2\no 3\nz 3\n",
+               "skipped LEAVE behind OTHERWISE");
+    both_exact(env,
+               "do i = 1 to 3\n  select\n    when i < 3 then say 'w' i\n"
+               "    otherwise\n      say 'o1'\n      say 'o2'\n  end\nend\n"
+               "say 'z'",
+               "w 1\nw 2\no1\no2\nz\n", "SELECT in a loop");
+
+    /* The frame is popped for an enclosing IF and a calling routine. */
+    both_exact(env,
+               "if 1 then select\n  when 1 then say 'w'\n  otherwise\n"
+               "    say 'o1'\n    say 'o2'\nend\nelse say 'e'\nsay 'z'",
+               "w\nz\n", "SELECT as the THEN of an IF");
+    both_exact(env,
+               "call s\nsay 'z'\nexit\ns:\nselect\n  when 1 then say 'w'\n"
+               "  otherwise\n    say 'o1'\n    say 'o2'\nend\nreturn",
+               "w\nz\n", "SELECT in a routine");
+
+    /* An IF behind the skipped OTHERWISE is not run either. */
+    both_exact(env,
+               "select\n  when 1 then say 'w'\n  otherwise\n    say 'o1'\n"
+               "    if 1 then say 't'\n    else say 'e'\nend\nsay 'z'",
+               "w\nz\n", "IF ELSE behind OTHERWISE");
+    both_exact(env,
+               "select\n  when 1 then say 'w'\n  otherwise\n    if 0 then do\n"
+               "      say 't'\n    end\n    else do\n      say 'e'\n    end\n"
+               "end\nsay 'z'",
+               "w\nz\n", "IF ELSE DO behind OTHERWISE");
+}
+
 /* ------------------------------------------------------------------ */
 /*  main                                                              */
 /* ------------------------------------------------------------------ */
@@ -637,6 +778,7 @@ int main(void)
     test_keyword_variables(env);
     test_skipped_blocks(env);
     test_sub_keywords(env);
+    test_select_after_match(env);
 
     irxterm(env);
 
