@@ -620,6 +620,35 @@ static int try_arith_fast(struct bc_stack_slot *dst,
     return 1;
 }
 
+/* Append `count` tails to the stem name in `name` (IRXBC_STR_MAX + 1
+ * bytes), dot separated and upper-cased.  Returns the length of the
+ * terminated name, or -1 when it does not fit. */
+static int append_tails(char *name, int len,
+                        const struct bc_stack_slot *tails, int count)
+{
+    for (int i = 0; i < count; i++)
+    {
+        const char *tv = (const char *)Lpstr(tails[i].str);
+        int tl = (int)Llen(tails[i].str);
+        int dot = (i > 0) ? 1 : 0;
+
+        if (len + dot + tl > IRXBC_STR_MAX)
+        {
+            return -1;
+        }
+        if (dot)
+        {
+            name[len++] = '.';
+        }
+        for (int j = 0; j < tl; j++)
+        {
+            name[len++] = (char)toupper((unsigned char)tv[j]);
+        }
+    }
+    name[len] = '\0';
+    return len;
+}
+
 /* Current NUMERIC FUZZ for this environment, or the default (0) when no
  * work block is reachable (e.g. a bare batch VM run). */
 static int bc_numeric_fuzz(struct envblock *envblock)
@@ -1806,6 +1835,82 @@ int irx_bc_execute(struct envblock *envblock,
                         goto done;
                     }
                     vpool_drop_buf(vpool, name_data, name_len);
+                    break;
+                }
+
+                case OP_UPPER:
+                case OP_UPPER_STEM:
+                {
+                    /* #344.  A variable without a value stays without
+                     * one (SC28-1883-0 p.69). */
+                    int idx = read_u16(pc);
+                    int tail_cnt = 0;
+                    const char *name_data;
+                    int name_len;
+                    char name_buf[IRXBC_STR_MAX + 1];
+                    int vrc;
+
+                    pc += 2;
+                    if (op == OP_UPPER_STEM)
+                    {
+                        tail_cnt = (int)*pc++;
+                    }
+                    /* stack[sp] holds the value while it is translated. */
+                    if (sp < tail_cnt || sp >= IRXBC_STACK_DEPTH)
+                    {
+                        vm_rc = IRXBC_ERR_STACK;
+                        goto done;
+                    }
+                    name_len =
+                        get_entry(sym_base, n_syms, idx, &name_data);
+                    if (name_len < 0 || name_len > IRXBC_STR_MAX)
+                    {
+                        vm_rc = IRXBC_ERR_OPCODE;
+                        goto done;
+                    }
+                    memcpy(name_buf, name_data, (size_t)name_len);
+                    sp -= tail_cnt;
+                    name_len = append_tails(name_buf, name_len, &stack[sp],
+                                            tail_cnt);
+                    if (name_len < 0)
+                    {
+                        vm_rc = IRXBC_ERR_STOR;
+                        goto done;
+                    }
+                    vrc = vpool_get_buf(vpool, name_buf, name_len,
+                                        stack[sp].str, NULL, NULL);
+                    int ci_nv = cond_bit_index(COND_NOVALUE);
+                    if (vrc == VPOOL_NOT_FOUND &&
+                        (cond_enabled & COND_NOVALUE) && ci_nv >= 0 &&
+                        cond_lsi[ci_nv] >= 0 && label_pc != NULL &&
+                        label_pc[cond_lsi[ci_nv]] >= 0)
+                    {
+                        irx_cond_raise(envblock, 0, 0, name_buf);
+                        fired_cond = COND_NOVALUE;
+                        trap_target = label_pc[cond_lsi[ci_nv]];
+                        goto trap_jump;
+                    }
+                    if (vrc == VPOOL_NOT_FOUND)
+                    {
+                        break;
+                    }
+                    if (vrc != VPOOL_OK)
+                    {
+                        vm_rc = IRXBC_ERR_STOR;
+                        goto done;
+                    }
+                    unsigned char *val =
+                        (unsigned char *)Lpstr(stack[sp].str);
+                    for (size_t k = 0; k < Llen(stack[sp].str); k++)
+                    {
+                        val[k] = (unsigned char)toupper(val[k]);
+                    }
+                    if (vpool_set_buf(vpool, name_buf, name_len,
+                                      stack[sp].str, 0, 0) != VPOOL_OK)
+                    {
+                        vm_rc = IRXBC_ERR_STOR;
+                        goto done;
+                    }
                     break;
                 }
 
