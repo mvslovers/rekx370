@@ -29,6 +29,7 @@
 /* ------------------------------------------------------------------ */
 
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "irx.h"
@@ -155,6 +156,9 @@ struct bcom_ctx
 
     /* IRX_STOP_*: the sub-keywords of the instruction being compiled. */
     int stop_set;
+
+    /* Controlled DOs compiled so far: names their hidden variables. */
+    int do_serial;
 };
 
 /* ================================================================== */
@@ -579,12 +583,15 @@ static int bc_mark_clause(struct bcom_ctx *ctx, int depth)
 }
 
 /* Code emitted for a clause away from where it starts (the iterate
- * section of a DO, after the body) belongs to that clause again. */
-static void bc_remark_clause(struct bcom_ctx *ctx, int idx)
+ * section of a DO, after the body) belongs to that clause again.  inner
+ * is added to the clause's depth: a routine called from that code takes
+ * its DO counters behind it. */
+static void bc_remark_clause(struct bcom_ctx *ctx, int idx, int inner)
 {
     if (idx >= 0 && idx < ctx->lmap_count)
     {
         struct irx_bc_line_ent ent = ctx->lmap[idx];
+        ent.depth = (uint16_t)(ent.depth + inner);
         lmap_put(ctx, &ent);
     }
 }
@@ -772,7 +779,7 @@ static int add_const(struct bcom_ctx *ctx, const char *text, int len)
     int rc = tbl_grow(ctx, &tbl, &ctx->const_cap, ctx->const_count,
                       ctx->const_count + 1, IRXBC_ENTRY_SIZE, BCOM_TBL_INIT,
                       BCOM_MAX_CONSTS);
-    ctx->consts = (char (*)[IRXBC_ENTRY_SIZE])tbl;
+    ctx->consts = (char(*)[IRXBC_ENTRY_SIZE])tbl;
     if (rc != IRXBC_OK)
     {
         return -1;
@@ -807,7 +814,7 @@ static int add_sym(struct bcom_ctx *ctx, const char *name)
     int rc = tbl_grow(ctx, &tbl, &ctx->sym_cap, ctx->sym_count,
                       ctx->sym_count + 1, IRXBC_ENTRY_SIZE, BCOM_TBL_INIT,
                       BCOM_MAX_SYMS);
-    ctx->syms = (char (*)[IRXBC_ENTRY_SIZE])tbl;
+    ctx->syms = (char(*)[IRXBC_ENTRY_SIZE])tbl;
     if (rc != IRXBC_OK)
     {
         return -1;
@@ -844,21 +851,15 @@ static void emit_load(struct bcom_ctx *ctx, int si)
     emit_u16(ctx, si);
 }
 
-/* Build a compiler-generated DO loop symbol: __DO<depth>_<suffix> */
-static void make_do_sym(char *buf, int depth, const char *suffix)
+/* Room for the name of a hidden loop variable. */
+#define BCOM_DO_SYM_LEN 24
+
+/* Build a compiler-generated DO loop symbol: __DO<serial>_<suffix>.  Every
+ * DO has names of its own: a routine without PROCEDURE shares the variables
+ * of its caller, and its loops must not reach the caller's limit. */
+static void make_do_sym(char *buf, int serial, const char *suffix)
 {
-    int i = 0;
-    buf[i++] = '_';
-    buf[i++] = '_';
-    buf[i++] = 'D';
-    buf[i++] = 'O';
-    buf[i++] = (char)('0' + (depth % 10));
-    buf[i++] = '_';
-    while (*suffix)
-    {
-        buf[i++] = *suffix++;
-    }
-    buf[i] = '\0';
+    sprintf(buf, "__DO%d_%s", serial, suffix);
 }
 
 /* ================================================================== */
@@ -3235,25 +3236,25 @@ static void C_select_bc(struct bcom_ctx *ctx)
 /*  DO loops                                                          */
 /* ================================================================== */
 
-/* Emit the DO TO condition check:
- *   (step > 0 AND var <= limit) OR (step <= 0 AND var >= limit)
+/* Emit the DO TO condition check of a loop with a BY phrase:
+ *   (step >= 0 AND var <= limit) OR (step < 0 AND var >= limit)
  * Returns the JF patch position for the failing case. */
 static int emit_do_to_cond(struct bcom_ctx *ctx, int si_var, int si_lim,
                            int si_stp)
 {
-    /* step > 0 AND var <= limit */
+    /* step >= 0 AND var <= limit */
     emit_load(ctx, si_stp);
     emit_push_int(ctx, "0");
-    emit_byte(ctx, OP_GT);
+    emit_byte(ctx, OP_GE);
     emit_load(ctx, si_var);
     emit_load(ctx, si_lim);
     emit_byte(ctx, OP_LE);
     emit_byte(ctx, OP_AND);
 
-    /* step <= 0 AND var >= limit  (covers step < 0 and step = 0) */
+    /* step < 0 AND var >= limit */
     emit_load(ctx, si_stp);
     emit_push_int(ctx, "0");
-    emit_byte(ctx, OP_GT);
+    emit_byte(ctx, OP_GE);
     emit_byte(ctx, OP_NOT);
     emit_load(ctx, si_var);
     emit_load(ctx, si_lim);
@@ -3264,159 +3265,172 @@ static int emit_do_to_cond(struct bcom_ctx *ctx, int si_var, int si_lim,
     return emit_jmp_op(ctx, OP_JF); /* jump to loop_end if false */
 }
 
+/* The symbols of a controlled DO: the control variable and the hidden
+ * variables of its phrases, -1 for a phrase that is absent. */
+struct bc_do_ctrl
+{
+    int var;
+    int lim;   /* TO  */
+    int step;  /* BY  */
+    int count; /* FOR */
+};
+
+/* The exits of one loop that jump to loop_end: TO, the count at entry and
+ * WHILE or UNTIL.  They are patched here and leave the LEAVE table of the
+ * loop context to LEAVE. */
+#define BCOM_DO_EXITS 3
+
+/* An expression of a DO header: TO, BY, FOR, WHILE and UNTIL end it. */
+static void bc_do_expr(struct bcom_ctx *ctx)
+{
+    ctx->stop_set = IRX_STOP_DO;
+    bc_expr(ctx);
+    ctx->stop_set = IRX_STOP_NONE;
+}
+
+static void skip_cont_commas(struct bcom_ctx *ctx)
+{
+    while (tok_is_cont_comma(ctx, 0))
+    {
+        ctx->pos++;
+    }
+}
+
+/* name = expri [TO exprt] [BY exprb] [FOR exprf], the three phrases in any
+ * order (SC28-1883-0 p.35).  Leaves the value of expri on the stack: all
+ * expressions are evaluated before the variable is set (p.36). */
+static void bc_do_control(struct bcom_ctx *ctx, struct bc_do_ctrl *c)
+{
+    const struct irx_token *t = tok_at(ctx, 0);
+    const char *vname = (t->tok_upper != NULL) ? t->tok_upper : t->tok_text;
+    int serial = ctx->do_serial++;
+
+    c->var = add_sym(ctx, vname);
+    if (c->var < 0)
+    {
+        return;
+    }
+    ctx->pos += 2; /* consume var and = */
+    bc_do_expr(ctx);
+
+    while (ctx->rc == IRXBC_OK)
+    {
+        char name[BCOM_DO_SYM_LEN];
+        const char *suffix;
+        int *sym;
+
+        skip_cont_commas(ctx);
+        if (c->lim < 0 && tok_kw(ctx, 0, "TO"))
+        {
+            sym = &c->lim;
+            suffix = "LIM";
+        }
+        else if (c->step < 0 && tok_kw(ctx, 0, "BY"))
+        {
+            sym = &c->step;
+            suffix = "STP";
+        }
+        else if (c->count < 0 && tok_kw(ctx, 0, "FOR"))
+        {
+            sym = &c->count;
+            suffix = "FOR";
+        }
+        else
+        {
+            return;
+        }
+        ctx->pos++; /* consume the sub-keyword */
+
+        make_do_sym(name, serial, suffix);
+        *sym = add_sym(ctx, name);
+        if (*sym < 0)
+        {
+            return;
+        }
+        bc_do_expr(ctx);
+        emit_store(ctx, *sym);
+    }
+}
+
 static void C_do_bc(struct bcom_ctx *ctx)
 {
     /* bc_stmt has just recorded the DO clause itself. */
     int do_clause = ctx->lmap_count - 1;
+    struct bc_do_ctrl c = {-1, -1, -1, -1};
     struct bc_loop_ctx *lf;
     int loop_top;
     int loop_type = BCTL_DO_FOREVER;
-    int cond_jf = -1;
-
-    int si_var = -1;
-    int si_lim = -1;
-    int si_stp = -1;
-    int si_for = -1;
-
-    char sym_lim[24];
-    char sym_stp[24];
-    char sym_for[24];
-
-    /* Token position of the UNTIL condition for DO UNTIL */
-    int until_cond_tok = -1;
+    int has_while = 0;
+    int until_tok = -1; /* token position of the UNTIL condition */
+    int exits[BCOM_DO_EXITS];
+    int n_exits = 0;
 
     int depth = ctx->loop_depth;
-
-    make_do_sym(sym_lim, depth, "LIM");
-    make_do_sym(sym_stp, depth, "STP");
-    make_do_sym(sym_for, depth, "FOR");
 
     ctx->pos++; /* consume DO */
 
     /* ---- Parse DO header ------------------------------------------ */
 
-    /* Holds up to the loop body. */
-    ctx->stop_set = IRX_STOP_DO;
-
-    if (tok_kw(ctx, 0, "FOREVER"))
-    {
-        ctx->pos++; /* consume FOREVER */
-        loop_type = BCTL_DO_FOREVER;
-    }
-    else if (tok_ends_clause(ctx))
+    skip_cont_commas(ctx);
+    if (tok_ends_clause(ctx))
     {
         loop_type = BCTL_DO_BLOCK; /* bare DO — simple group, execute once */
     }
-    else if (tok_kw(ctx, 0, "WHILE"))
+    else
     {
-        loop_type = BCTL_DO_WHILE;
-        /* WHILE keyword consumed in the loop entry section below */
-    }
-    else if (tok_kw(ctx, 0, "UNTIL"))
-    {
-        loop_type = BCTL_DO_UNTIL;
-        ctx->pos++;                /* consume UNTIL */
-        until_cond_tok = ctx->pos; /* save condition start */
-        /* Skip past condition tokens to the EOC */
-        while (!tok_ends_clause(ctx))
+        if (tok_kw(ctx, 0, "FOREVER"))
         {
-            ctx->pos++;
+            ctx->pos++; /* consume FOREVER */
         }
-        /* consume_eoc happens below */
-    }
-    else if (tok_type_at(ctx, 0, TOK_SYMBOL) &&
-             !(tok_at(ctx, 0)->tok_flags & TOKF_CONSTANT) &&
-             tok_type_at(ctx, 1, TOK_COMPARISON) &&
-             tok_ch(ctx, 1) == '=' &&
-             !tok_type_at(ctx, 2, TOK_COMPARISON))
-    {
-        /* DO var = start TO limit [BY step] [FOR count] */
-        const struct irx_token *t = tok_at(ctx, 0);
-        const char *vname =
-            (t->tok_upper != NULL) ? t->tok_upper : t->tok_text;
-
-        loop_type = BCTL_DO_TO;
-
-        si_var = add_sym(ctx, vname);
-        si_lim = add_sym(ctx, sym_lim);
-        si_stp = add_sym(ctx, sym_stp);
-        if (si_var < 0 || si_lim < 0 || si_stp < 0)
+        else if (tok_type_at(ctx, 0, TOK_SYMBOL) &&
+                 !(tok_at(ctx, 0)->tok_flags & TOKF_CONSTANT) &&
+                 tok_type_at(ctx, 1, TOK_COMPARISON) &&
+                 tok_ch(ctx, 1) == '=' &&
+                 !tok_type_at(ctx, 2, TOK_COMPARISON))
         {
-            return;
+            /* The control variable may be named like a sub-keyword. */
+            loop_type = BCTL_DO_TO;
+            bc_do_control(ctx, &c);
         }
-
-        ctx->pos += 2; /* consume var and = */
-
-        /* Compile start → store in var */
-        bc_exp0(ctx);
+        else if (!tok_kw(ctx, 0, "WHILE") && !tok_kw(ctx, 0, "UNTIL"))
+        {
+            /* DO count_expr — count stays on eval stack; FORINIT
+             * consumes it */
+            loop_type = BCTL_DO_COUNT;
+            bc_do_expr(ctx);
+        }
         if (ctx->rc != IRXBC_OK)
         {
             return;
         }
-        emit_store(ctx, si_var);
 
-        /* Expect TO */
-        if (!tok_kw(ctx, 0, "TO"))
+        /* The conditional phrase may follow every repetitor (p.38). */
+        skip_cont_commas(ctx);
+        if (tok_kw(ctx, 0, "WHILE"))
+        {
+            has_while = 1;
+            ctx->pos++; /* the condition is compiled at the loop top */
+        }
+        else if (tok_kw(ctx, 0, "UNTIL"))
+        {
+            ctx->pos++;
+            until_tok = ctx->pos; /* compiled behind the body */
+            while (!tok_ends_clause(ctx))
+            {
+                ctx->pos++;
+            }
+        }
+    }
+
+    if (!has_while)
+    {
+        if (!tok_ends_clause(ctx))
         {
             BC_FAIL_UNSUP(ctx, BC_UNSUP_DO_CONTROL);
             return;
         }
-        ctx->pos++; /* consume TO */
-
-        /* Compile limit → store */
-        bc_exp0(ctx);
-        if (ctx->rc != IRXBC_OK)
-        {
-            return;
-        }
-        emit_store(ctx, si_lim);
-
-        /* Optional BY */
-        if (tok_kw(ctx, 0, "BY"))
-        {
-            ctx->pos++;
-            bc_exp0(ctx);
-            if (ctx->rc != IRXBC_OK)
-            {
-                return;
-            }
-            emit_store(ctx, si_stp);
-        }
-        else
-        {
-            emit_push_int(ctx, "1");
-            emit_store(ctx, si_stp);
-        }
-
-        /* Optional FOR */
-        if (tok_kw(ctx, 0, "FOR"))
-        {
-            ctx->pos++;
-            si_for = add_sym(ctx, sym_for);
-            if (si_for < 0)
-            {
-                return;
-            }
-            bc_exp0(ctx);
-            if (ctx->rc != IRXBC_OK)
-            {
-                return;
-            }
-            emit_store(ctx, si_for);
-        }
+        consume_eoc(ctx);
     }
-    else
-    {
-        /* DO count_expr — count stays on eval stack; FORINIT consumes it */
-        loop_type = BCTL_DO_COUNT;
-        bc_exp0(ctx);
-        if (ctx->rc != IRXBC_OK)
-        {
-            return;
-        }
-    }
-
-    consume_eoc(ctx);
 
     /* ---- Push loop context ---------------------------------------- */
     lf = loop_push(ctx, loop_type);
@@ -3425,17 +3439,24 @@ static void C_do_bc(struct bcom_ctx *ctx)
         return;
     }
 
-    /* ---- DO COUNT: FORINIT + entry guard (once, before loop_top) -- */
-    if (loop_type == BCTL_DO_COUNT)
+    /* ---- Once, before loop_top ------------------------------------ */
+
+    /* A loop with a repetition count, DO n or FOR, has a counter. */
+    int counted = loop_type == BCTL_DO_COUNT || c.count >= 0;
+
+    if (loop_type == BCTL_DO_TO)
+    {
+        emit_store(ctx, c.var);
+        if (c.count >= 0)
+        {
+            emit_load(ctx, c.count);
+        }
+    }
+    if (counted)
     {
         emit_byte(ctx, OP_FORINIT);
         emit_byte(ctx, (unsigned char)depth);
-        cond_jf = emit_jmp_op(ctx, OP_JF);
-        if (cond_jf < 0 || ctx->rc != IRXBC_OK)
-        {
-            loop_pop(ctx);
-            return;
-        }
+        exits[n_exits++] = emit_jmp_op(ctx, OP_JF);
     }
 
     /* ---- loop_top ------------------------------------------------- */
@@ -3443,68 +3464,53 @@ static void C_do_bc(struct bcom_ctx *ctx)
     lf->loop_top = loop_top;
     emit_byte(ctx, OP_NEWCLAUSE);
 
-    /* For WHILE and FOREVER, iterate = loop_top (known now). */
-    if (loop_type == BCTL_DO_WHILE || loop_type == BCTL_DO_FOREVER)
+    /* With nothing to do behind the body, iterate = loop_top.  DO BLOCK
+     * has no loop: iterate and leave both go to loop_end. */
+    if (loop_type == BCTL_DO_FOREVER && until_tok < 0)
     {
         lf->iterate_target = loop_top;
         lf->iterate_known = 1;
     }
-    /* DO BLOCK has no loop — iterate and leave both go to loop_end. */
-    /* iterate_known=0 until loop_set_iterate is called after body. */
 
-    /* ---- Entry condition ----------------------------------------- */
+    /* ---- Tests in front of the body: TO, then WHILE --------------- */
 
-    if (loop_type == BCTL_DO_WHILE)
+    if (c.lim >= 0)
     {
-        ctx->pos++; /* consume WHILE */
-        bc_exp0(ctx);
+        if (c.step >= 0)
+        {
+            exits[n_exits++] = emit_do_to_cond(ctx, c.var, c.lim, c.step);
+        }
+        else
+        {
+            /* The step is 1: var <= limit. */
+            emit_load(ctx, c.var);
+            emit_load(ctx, c.lim);
+            emit_byte(ctx, OP_LE);
+            exits[n_exits++] = emit_jmp_op(ctx, OP_JF);
+        }
+    }
+
+    if (has_while)
+    {
+        if (counted)
+        {
+            bc_remark_clause(ctx, do_clause, 1);
+        }
+        bc_do_expr(ctx);
+        if (ctx->rc == IRXBC_OK && !tok_ends_clause(ctx))
+        {
+            BC_FAIL_UNSUP(ctx, BC_UNSUP_DO_CONTROL);
+        }
         if (ctx->rc != IRXBC_OK)
         {
             loop_pop(ctx);
             return;
         }
         consume_eoc(ctx);
-        cond_jf = emit_jmp_op(ctx, OP_JF);
-        if (cond_jf < 0)
-        {
-            loop_pop(ctx);
-            return;
-        }
-    }
-    else if (loop_type == BCTL_DO_TO)
-    {
-        cond_jf = emit_do_to_cond(ctx, si_var, si_lim, si_stp);
-        if (cond_jf < 0)
-        {
-            loop_pop(ctx);
-            return;
-        }
-        /* FOR count: also check si_for > 0 */
-        if (si_for >= 0)
-        {
-            /* Back-patch: the existing cond_jf is now wrong because we
-             * need to AND with the FOR check.  Since this is rare and
-             * complex to AND into an already-emitted JF, we re-structure:
-             * if cond fails (already emitted), fall through to for check
-             * → skip.  Simpler: after the current JF patch, test FOR. */
-            /* Easier: just add FOR check inline before the cond. */
-            /* TODO: wrap both checks.  For now, emit FOR check after:
-             * cond_jf patches to loop_end.  We also add:
-             *   if FOR > 0 is false → also exit. */
-            int for_jf;
-            emit_load(ctx, si_for);
-            emit_push_int(ctx, "0");
-            emit_byte(ctx, OP_GT);
-            for_jf = emit_jmp_op(ctx, OP_JF);
-            if (for_jf >= 0)
-            {
-                loop_add_leave_patch(ctx, lf, for_jf);
-            }
-        }
+        exits[n_exits++] = emit_jmp_op(ctx, OP_JF);
     }
 
     /* ---- Compile loop body ---------------------------------------- */
-    ctx->stop_set = IRX_STOP_NONE;
     bc_stmts_until(ctx, "END", NULL, NULL);
     if (ctx->rc != IRXBC_OK)
     {
@@ -3512,94 +3518,91 @@ static void C_do_bc(struct bcom_ctx *ctx)
         return;
     }
 
-    /* ---- Iterate section ----------------------------------------- */
+    /* ---- Behind the body: UNTIL, BY, FOR -------------------------- */
     /* Increment and loop test run as part of the DO clause (#281). */
-    bc_remark_clause(ctx, do_clause);
+    bc_remark_clause(ctx, do_clause, 0);
 
-    if (loop_type == BCTL_DO_COUNT)
+    if (!lf->iterate_known && loop_type != BCTL_DO_BLOCK)
     {
-        int decfor_pos;
+        /* ITERATE goes on to the UNTIL test. */
         loop_set_iterate(ctx, lf, ctx->code_len);
-        /* DECFOR: dec frame[depth]; jump to loop_end when exhausted */
-        decfor_pos = ctx->code_len;
-        emit_byte(ctx, OP_DECFOR);
-        emit_byte(ctx, (unsigned char)depth);
-        emit_i16(ctx, 0); /* placeholder — patched after backward JMP */
-        emit_jmp_back(ctx, OP_JMP, loop_top);
-        /* ctx->code_len is now loop_end; patch DECFOR i16 */
-        if (ctx->rc == IRXBC_OK)
-        {
-            int off = ctx->code_len - (decfor_pos + 4);
-            unsigned int uv = (unsigned int)(short)(off);
-            ctx->code[decfor_pos + 2] = (unsigned char)(uv & 0xFF);
-            ctx->code[decfor_pos + 3] = (unsigned char)((uv >> 8) & 0xFF);
-        }
     }
-    else if (loop_type == BCTL_DO_TO)
-    {
-        loop_set_iterate(ctx, lf, ctx->code_len);
-        /* var = var + step */
-        emit_load(ctx, si_var);
-        emit_load(ctx, si_stp);
-        emit_byte(ctx, OP_ADD);
-        emit_store(ctx, si_var);
-        /* FOR count decrement */
-        if (si_for >= 0)
-        {
-            emit_load(ctx, si_for);
-            emit_push_int(ctx, "1");
-            emit_byte(ctx, OP_SUB);
-            emit_store(ctx, si_for);
-        }
-    }
-    else if (loop_type == BCTL_DO_UNTIL)
-    {
-        /* iterate_target = here (before condition re-evaluation) */
-        loop_set_iterate(ctx, lf, ctx->code_len);
 
-        /* Re-compile condition using saved token position */
+    if (until_tok >= 0)
+    {
+        int saved_pos = ctx->pos;
+
+        if (counted)
         {
-            int saved_pos = ctx->pos;
-            ctx->pos = until_cond_tok;
-            ctx->stop_set = IRX_STOP_DO;
-            bc_exp0(ctx);
-            ctx->stop_set = IRX_STOP_NONE;
-            if (ctx->rc != IRXBC_OK)
-            {
-                loop_pop(ctx);
-                return;
-            }
-            ctx->pos = saved_pos;
+            bc_remark_clause(ctx, do_clause, 1);
         }
+        ctx->pos = until_tok;
+        bc_do_expr(ctx);
+        if (ctx->rc == IRXBC_OK && !tok_ends_clause(ctx))
+        {
+            BC_FAIL_UNSUP(ctx, BC_UNSUP_DO_CONTROL);
+        }
+        if (ctx->rc != IRXBC_OK)
+        {
+            loop_pop(ctx);
+            return;
+        }
+        ctx->pos = saved_pos;
 
         /* JT to loop_end: exit if condition is now true */
+        exits[n_exits++] = emit_jmp_op(ctx, OP_JT);
+        if (counted)
         {
-            int jt = emit_jmp_op(ctx, OP_JT);
-            if (jt >= 0)
-            {
-                loop_add_leave_patch(ctx, lf, jt);
-            }
+            bc_remark_clause(ctx, do_clause, 0);
         }
     }
 
-    /* ---- JMP back to loop_top (omitted for DO BLOCK and DO COUNT) -- */
+    if (loop_type == BCTL_DO_TO)
+    {
+        /* var = var + step */
+        emit_load(ctx, c.var);
+        if (c.step >= 0)
+        {
+            emit_load(ctx, c.step);
+        }
+        else
+        {
+            emit_push_int(ctx, "1");
+        }
+        emit_byte(ctx, OP_ADD);
+        emit_store(ctx, c.var);
+    }
+
+    /* ---- JMP back to loop_top ------------------------------------- */
     if (loop_type == BCTL_DO_BLOCK)
     {
         /* Simple group: no backward jump.  ITERATE and LEAVE both
          * resolve to loop_end (the fall-through point). */
         loop_set_iterate(ctx, lf, ctx->code_len);
     }
-    else if (loop_type != BCTL_DO_COUNT)
+    else if (counted)
     {
-        /* DO COUNT already emitted DECFOR + JMP back in the iterate section */
+        /* DECFOR: dec frame[depth]; jump to loop_end when exhausted */
+        int decfor_pos = ctx->code_len;
+
+        emit_byte(ctx, OP_DECFOR);
+        emit_byte(ctx, (unsigned char)depth);
+        emit_i16(ctx, 0); /* placeholder — patched after backward JMP */
+        emit_jmp_back(ctx, OP_JMP, loop_top);
+        /* ctx->code_len is now loop_end; the i16 sits one byte further
+         * into DECFOR than into a jump. */
+        patch_jmp_to_here(ctx, decfor_pos + 1);
+    }
+    else
+    {
         emit_jmp_back(ctx, OP_JMP, loop_top);
     }
 
     /* ---- loop_end ------------------------------------------------ */
 
-    if (cond_jf >= 0)
+    for (int i = 0; i < n_exits; i++)
     {
-        patch_jmp_to_here(ctx, cond_jf);
+        patch_jmp_to_here(ctx, exits[i]);
     }
     loop_patch_leaves(ctx, lf);
     loop_pop(ctx);

@@ -766,18 +766,6 @@ static int set_var_str(struct irx_parser *p,
     return (rc == VPOOL_OK) ? IRXPARS_OK : fail(p, IRXPARS_NOMEM);
 }
 
-static int set_var_long(struct irx_parser *p,
-                        const char *name, int name_len, long val)
-{
-    char buf[32];
-    int n = sprintf(buf, "%ld", val);
-    if (n < 0)
-    {
-        return fail(p, IRXPARS_NOMEM);
-    }
-    return set_var_str(p, name, name_len, buf, n);
-}
-
 /* ------------------------------------------------------------------ */
 /*  Evaluate the expression of an instruction that has sub-keywords   */
 /* ------------------------------------------------------------------ */
@@ -808,84 +796,172 @@ static int eval_at(struct irx_parser *p, int cond_pos, PLstr out)
 }
 
 /* ------------------------------------------------------------------ */
-/*  WP-15 helper: DO frame iteration check                            */
+/*  DO loop step (SC28-1883-0 p.38)                                   */
 /*                                                                    */
-/*  Called by kw_end to decide whether to iterate or exit the loop.  */
-/*  Returns 1 if the loop body should execute again, 0 to exit.      */
-/*  On iteration, updates the control variable and re-sets loop_start  */
-/*  as the target. On exit, leaves p->tok_pos past the END token.     */
+/*  Each pass: TO, FOR, WHILE, body, UNTIL, BY.  do_test() is what    */
+/*  stands in front of the body, do_advance() what follows it, for    */
+/*  END and ITERATE alike.                                            */
 /* ------------------------------------------------------------------ */
 
-static int do_should_iterate(struct irx_parser *p,
-                             struct irx_exec_frame *f)
+/* Value of the control variable.  A dropped one is its own name. */
+static int get_ctrl_var(struct irx_parser *p, const struct irx_exec_frame *f,
+                        PLstr val)
+{
+    Lstr name;
+    Lzeroinit(&name);
+
+    if (lstr_set_bytes(p->alloc, &name, f->ctrl_name,
+                       (size_t)f->ctrl_name_len) != LSTR_OK)
+    {
+        return fail(p, IRXPARS_NOMEM);
+    }
+    int vrc = vpool_get(p->vpool, &name, val);
+    if (vrc != VPOOL_OK &&
+        lstr_set_bytes(p->alloc, val, f->ctrl_name,
+                       (size_t)f->ctrl_name_len) != LSTR_OK)
+    {
+        Lfree(p->alloc, &name);
+        return fail(p, IRXPARS_NOMEM);
+    }
+    Lfree(p->alloc, &name);
+    return IRXPARS_OK;
+}
+
+/* Evaluate the WHILE or UNTIL expression of a loop. */
+static int do_condition(struct irx_parser *p, int cond_pos, int *truth)
 {
     Lstr cond;
-    long cond_val;
-    int iterate;
+    long v = 0;
+    Lzeroinit(&cond);
 
-    switch (f->do_type)
+    int rc = eval_at(p, cond_pos, &cond);
+    *truth = rc == IRXPARS_OK && lstr_to_long(&cond, &v) && v != 0;
+    Lfree(p->alloc, &cond);
+    return rc;
+}
+
+/* The tests in front of a pass.  *again is 1 if the body runs. */
+static int do_test(struct irx_parser *p, struct irx_exec_frame *f, int *again)
+{
+    *again = 0;
+
+    if (f->has_to)
     {
-        case DO_SIMPLE:
-            return 0; /* body executes once */
+        Lstr val;
+        int cmp = 0;
+        Lzeroinit(&val);
 
-        case DO_FOREVER:
-            return 1;
-
-        case DO_COUNT:
-            if (f->ctrl_count <= 0)
-            {
-                return 0;
-            }
-            f->ctrl_count--;
-            return (f->ctrl_count >= 0) ? 1 : 0;
-
-        case DO_CTRL:
+        int rc = get_ctrl_var(p, f, &val);
+        if (rc == IRXPARS_OK)
         {
-            /* Increment control variable, then check bounds. */
-            f->ctrl_val += f->ctrl_by;
-            if (f->ctrl_by >= 0)
+            int arc =
+                irx_arith_compare(p->envblock, &val, &f->ctrl_to, &cmp);
+            if (arc != IRXPARS_OK)
             {
-                iterate = (f->ctrl_val <= f->ctrl_to);
+                rc = fail(p, arc);
             }
-            else
-            {
-                iterate = (f->ctrl_val >= f->ctrl_to);
-            }
-            if (iterate && f->ctrl_name_len > 0)
-            {
-                set_var_long(p, f->ctrl_name, f->ctrl_name_len,
-                             f->ctrl_val);
-            }
-            return iterate;
         }
-
-        case DO_WHILE:
-            Lzeroinit(&cond);
-            if (eval_at(p, f->cond_tok_pos, &cond) != IRXPARS_OK)
-            {
-                Lfree(p->alloc, &cond);
-                return 0;
-            }
-            iterate = lstr_to_long(&cond, &cond_val) && (cond_val != 0);
-            Lfree(p->alloc, &cond);
-            return iterate;
-
-        case DO_UNTIL:
-            /* Body always ran at least once before END is reached. */
-            Lzeroinit(&cond);
-            if (eval_at(p, f->cond_tok_pos, &cond) != IRXPARS_OK)
-            {
-                Lfree(p->alloc, &cond);
-                return 0;
-            }
-            /* UNTIL: stop when cond is true */
-            iterate = !(lstr_to_long(&cond, &cond_val) && (cond_val != 0));
-            Lfree(p->alloc, &cond);
-            return iterate;
-
-        default:
-            return 0;
+        Lfree(p->alloc, &val);
+        if (rc != IRXPARS_OK)
+        {
+            return rc;
+        }
+        if (f->by_negative ? cmp < 0 : cmp > 0)
+        {
+            return IRXPARS_OK;
+        }
     }
+
+    if (f->has_count)
+    {
+        if (f->ctrl_count <= 0)
+        {
+            return IRXPARS_OK;
+        }
+        f->ctrl_count--;
+    }
+
+    if (f->do_cond == DO_COND_WHILE)
+    {
+        int truth = 0;
+        int rc = do_condition(p, f->cond_tok_pos, &truth);
+        if (rc != IRXPARS_OK || !truth)
+        {
+            return rc;
+        }
+    }
+
+    *again = 1;
+    return IRXPARS_OK;
+}
+
+/* Add the step to the control variable. */
+static int do_step(struct irx_parser *p, struct irx_exec_frame *f)
+{
+    Lstr val;
+    Lzeroinit(&val);
+
+    int rc = get_ctrl_var(p, f, &val);
+    if (rc == IRXPARS_OK)
+    {
+        int arc = irx_arith_op(p->envblock, &val, &f->ctrl_by, ARITH_ADD,
+                               &val);
+        if (arc != IRXPARS_OK)
+        {
+            rc = fail(p, arc);
+        }
+    }
+    if (rc == IRXPARS_OK)
+    {
+        rc = set_var_str(p, f->ctrl_name, f->ctrl_name_len,
+                         (const char *)val.pstr, (int)val.len);
+    }
+    Lfree(p->alloc, &val);
+    return rc;
+}
+
+/* End of a pass of the loop on top of the stack: go on with the next one
+ * or leave the loop behind its END. */
+static int do_advance(struct irx_parser *p)
+{
+    struct irx_exec_frame *f = irx_ctrl_frame_top(p);
+    int again = 0;
+    int rc = IRXPARS_OK;
+
+    if (f->do_type != DO_SIMPLE) /* a simple group runs once */
+    {
+        int until = 0;
+        if (f->do_cond == DO_COND_UNTIL)
+        {
+            rc = do_condition(p, f->cond_tok_pos, &until);
+        }
+        if (rc == IRXPARS_OK && !until)
+        {
+            if (f->do_type == DO_CTRL)
+            {
+                rc = do_step(p, f);
+            }
+            if (rc == IRXPARS_OK)
+            {
+                rc = do_test(p, f, &again);
+            }
+        }
+        if (rc != IRXPARS_OK)
+        {
+            return rc;
+        }
+    }
+
+    if (again)
+    {
+        p->tok_pos = f->loop_start;
+    }
+    else
+    {
+        p->tok_pos = f->loop_end;
+        irx_ctrl_frame_pop(p);
+    }
+    return IRXPARS_OK;
 }
 
 /* ================================================================== */
@@ -950,18 +1026,249 @@ static int kw_exit(struct irx_parser *p)
 }
 
 /* ------------------------------------------------------------------ */
-/*  DO [variant] ... END                                              */
+/*  DO [repetitor] [conditional] ... END                              */
 /* ------------------------------------------------------------------ */
+
+/* Step over the continuation commas in front of a sub-keyword
+ * (SC28-1883-0 §3.2). */
+static void skip_cont_commas(struct irx_parser *p)
+{
+    while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_COMMA &&
+           (cur_tok(p)->tok_flags & TOKF_CONTINUATION) != 0)
+    {
+        advance_tok(p);
+    }
+}
+
+/* An expression of the header whose value must be a number. */
+static int do_number(struct irx_parser *p, PLstr out)
+{
+    int rc = irx_pars_eval_expr(p, out);
+    if (rc == IRXPARS_OK && _Lisnum(out) == LNUM_NOT_NUM)
+    {
+        rc = fail(p, IRXPARS_SYNTAX);
+    }
+    return rc;
+}
+
+/* The repetition count of DO n and FOR. */
+static int do_count(struct irx_parser *p, struct irx_exec_frame *f)
+{
+    Lstr tmp;
+    Lzeroinit(&tmp);
+
+    int rc = irx_pars_eval_expr(p, &tmp);
+    if (rc == IRXPARS_OK && !lstr_to_long(&tmp, &f->ctrl_count))
+    {
+        rc = fail(p, IRXPARS_SYNTAX);
+    }
+    f->has_count = 1;
+    Lfree(p->alloc, &tmp);
+    return rc;
+}
+
+/* name = expri [TO exprt] [BY exprb] [FOR exprf], the three phrases in
+ * any order (p.35).  All expressions are evaluated before the variable
+ * gets its initial value (p.36). */
+static int do_control(struct irx_parser *p, struct irx_exec_frame *f)
+{
+    Lstr start;
+    Lstr tmp;
+    int has_by = 0;
+    Lzeroinit(&start);
+    Lzeroinit(&tmp);
+
+    f->do_type = DO_CTRL;
+    f->ctrl_name_len = sym_to_upper(cur_tok(p), f->ctrl_name, CTRL_NAME_MAX);
+    advance_tok(p); /* SYMBOL */
+    advance_tok(p); /* =      */
+
+    int rc = do_number(p, &start);
+    while (rc == IRXPARS_OK)
+    {
+        PLstr into = NULL;
+
+        skip_cont_commas(p);
+        if (!f->has_to && sym_matches(cur_tok(p), "TO"))
+        {
+            f->has_to = 1;
+            into = &f->ctrl_to;
+        }
+        else if (!has_by && sym_matches(cur_tok(p), "BY"))
+        {
+            has_by = 1;
+            into = &f->ctrl_by;
+        }
+        else if (!f->has_count && sym_matches(cur_tok(p), "FOR"))
+        {
+            advance_tok(p);
+            rc = do_count(p, f);
+            continue;
+        }
+        else
+        {
+            break;
+        }
+        advance_tok(p); /* the sub-keyword */
+        rc = do_number(p, &tmp);
+        if (rc == IRXPARS_OK && Lstrcpy(p->alloc, into, &tmp) != LSTR_OK)
+        {
+            rc = fail(p, IRXPARS_NOMEM);
+        }
+    }
+
+    if (rc == IRXPARS_OK && !has_by &&
+        lstr_set_bytes(p->alloc, &f->ctrl_by, "1", 1) != LSTR_OK)
+    {
+        rc = fail(p, IRXPARS_NOMEM);
+    }
+    if (rc == IRXPARS_OK)
+    {
+        int cmp = 0;
+        if (lstr_set_bytes(p->alloc, &tmp, "0", 1) != LSTR_OK)
+        {
+            rc = fail(p, IRXPARS_NOMEM);
+        }
+        else
+        {
+            int arc =
+                irx_arith_compare(p->envblock, &f->ctrl_by, &tmp, &cmp);
+            if (arc != IRXPARS_OK)
+            {
+                rc = fail(p, arc);
+            }
+            f->by_negative = cmp < 0;
+        }
+    }
+    if (rc == IRXPARS_OK)
+    {
+        /* The initial value without the blanks around it. */
+        const char *first = (const char *)start.pstr;
+        int len = (int)start.len;
+        while (len > 0 && isspace((unsigned char)first[0]))
+        {
+            first++;
+            len--;
+        }
+        while (len > 0 && isspace((unsigned char)first[len - 1]))
+        {
+            len--;
+        }
+        rc = set_var_str(p, f->ctrl_name, f->ctrl_name_len, first, len);
+    }
+
+    Lfree(p->alloc, &start);
+    Lfree(p->alloc, &tmp);
+    return rc;
+}
+
+/* Skip the expression of WHILE or UNTIL; it is evaluated by each pass.  A
+ * sub-keyword behind a term would end it there, and nothing may follow. */
+static int do_skip_condition(struct irx_parser *p)
+{
+    int depth = 0;
+    int behind_term = 0;
+    const struct irx_token *t = cur_tok(p);
+
+    if (tok_ends_clause(t))
+    {
+        return fail(p, IRXPARS_SYNTAX);
+    }
+    for (; !tok_ends_clause(t); t = cur_tok(p))
+    {
+        if (depth == 0 && behind_term &&
+            irx_tokn_stop_word(t, IRX_STOP_DO))
+        {
+            return fail(p, IRXPARS_SYNTAX);
+        }
+        if (t->tok_type == TOK_LPAREN)
+        {
+            depth++;
+            behind_term = 0;
+        }
+        else if (t->tok_type == TOK_RPAREN)
+        {
+            depth--;
+            behind_term = 1;
+        }
+        else if (t->tok_type != TOK_COMMA ||
+                 (t->tok_flags & TOKF_CONTINUATION) == 0)
+        {
+            behind_term = t->tok_type == TOK_SYMBOL ||
+                          t->tok_type == TOK_NUMBER ||
+                          t->tok_type == TOK_STRING ||
+                          t->tok_type == TOK_HEXSTRING ||
+                          t->tok_type == TOK_BINSTRING;
+        }
+        advance_tok(p);
+    }
+    return IRXPARS_OK;
+}
+
+/* Everything between DO and the end of its clause. */
+static int do_header(struct irx_parser *p, struct irx_exec_frame *f)
+{
+    int rc = IRXPARS_OK;
+
+    skip_cont_commas(p);
+    if (tok_ends_clause(cur_tok(p)))
+    {
+        f->do_type = DO_SIMPLE;
+        return IRXPARS_OK;
+    }
+
+    const struct irx_token *t = cur_tok(p);
+    f->do_type = DO_FOREVER;
+
+    if (sym_matches(t, "FOREVER"))
+    {
+        advance_tok(p);
+    }
+    /* The control variable may be named like a sub-keyword. */
+    else if (t->tok_type == TOK_SYMBOL && !(t->tok_flags & TOKF_CONSTANT) &&
+             tok_is_op_char(peek_tok(p, 1), TOK_COMPARISON, '=') &&
+             !tok_is_op_char(peek_tok(p, 2), TOK_COMPARISON, '='))
+    {
+        rc = do_control(p, f);
+    }
+    else if (!sym_matches(t, "WHILE") && !sym_matches(t, "UNTIL"))
+    {
+        f->do_type = DO_COUNT;
+        rc = do_count(p, f);
+    }
+    if (rc != IRXPARS_OK)
+    {
+        return rc;
+    }
+
+    /* The conditional phrase may follow every repetitor (p.38). */
+    skip_cont_commas(p);
+    if (sym_matches(cur_tok(p), "WHILE"))
+    {
+        f->do_cond = DO_COND_WHILE;
+    }
+    else if (sym_matches(cur_tok(p), "UNTIL"))
+    {
+        f->do_cond = DO_COND_UNTIL;
+    }
+    if (f->do_cond != DO_COND_NONE)
+    {
+        advance_tok(p);
+        f->cond_tok_pos = p->tok_pos;
+        rc = do_skip_condition(p);
+    }
+
+    if (rc == IRXPARS_OK && !tok_ends_clause(cur_tok(p)))
+    {
+        rc = fail(p, IRXPARS_SYNTAX);
+    }
+    return rc;
+}
 
 static int kw_do(struct irx_parser *p)
 {
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
     struct irx_exec_frame *f;
-    const struct irx_token *t;
-    int rc = IRXPARS_OK;
-    Lstr tmp;
-
-    Lzeroinit(&tmp);
 
     f = irx_ctrl_frame_push(p, FRAME_DO);
     if (f == NULL)
@@ -984,268 +1291,40 @@ static int kw_do(struct irx_parser *p)
         es->last_label[0] = '\0';
     }
 
-    t = cur_tok(p);
     p->stop_set = IRX_STOP_DO; /* up to the loop body */
-
-    /* ---- DO FOREVER ---- */
-    if (sym_matches(t, "FOREVER"))
+    int rc = do_header(p, f);
+    p->stop_set = IRX_STOP_NONE;
+    if (rc != IRXPARS_OK)
     {
-        advance_tok(p);
-        f->do_type = DO_FOREVER;
-        goto body;
+        return rc;
     }
 
-    /* ---- DO WHILE cond ---- */
-    if (sym_matches(t, "WHILE"))
-    {
-        advance_tok(p);
-        f->do_type = DO_WHILE;
-        f->cond_tok_pos = p->tok_pos;
-        /* Evaluate once to (a) validate syntax and (b) check first time */
-        rc = irx_pars_eval_expr(p, &tmp);
-        if (rc != IRXPARS_OK)
-        {
-            goto done;
-        }
-        long cv = 0;
-        if (!lstr_to_long(&tmp, &cv) || cv == 0)
-        {
-            /* Condition false on entry: find END and jump past */
-            int end_pos = find_end_after(p, p->tok_pos);
-            if (end_pos < 0)
-            {
-                rc = fail(p, IRXPARS_SYNTAX);
-                goto done;
-            }
-            irx_ctrl_frame_pop(p);
-            p->tok_pos = end_pos;
-            goto done;
-        }
-        goto body;
-    }
-
-    /* ---- DO UNTIL cond ---- */
-    if (sym_matches(t, "UNTIL"))
-    {
-        advance_tok(p);
-        f->do_type = DO_UNTIL;
-        f->cond_tok_pos = p->tok_pos;
-        /* Skip past the UNTIL expression so loop_start lands on body. */
-        rc = irx_pars_eval_expr(p, &tmp);
-        if (rc != IRXPARS_OK)
-        {
-            goto done;
-        }
-        /* UNTIL always executes body at least once. */
-        goto body;
-    }
-
-    /* ---- DO SYMBOL = start TO end [BY step] ---- */
-    if (t != NULL && t->tok_type == TOK_SYMBOL &&
-        !(t->tok_flags & TOKF_CONSTANT))
-    {
-        const struct irx_token *tnext = peek_tok(p, 1);
-        if (tok_is_op_char(tnext, TOK_COMPARISON, '='))
-        {
-            /* Check it's not == */
-            const struct irx_token *tnext2 = peek_tok(p, 2);
-            if (!tok_is_op_char(tnext2, TOK_COMPARISON, '='))
-            {
-                /* DO ctrl_var = start TO end [BY step] */
-                f->do_type = DO_CTRL;
-                f->ctrl_by = 1; /* default step */
-                f->ctrl_name_len = sym_to_upper(t, f->ctrl_name,
-                                                CTRL_NAME_MAX);
-                advance_tok(p); /* SYMBOL */
-                advance_tok(p); /* =      */
-
-                /* start expression: use parse_add to stop at TO/BY/WHILE */
-                rc = parse_add(p, &tmp);
-                if (rc != IRXPARS_OK)
-                {
-                    goto done;
-                }
-                if (!lstr_to_long(&tmp, &f->ctrl_val))
-                {
-                    rc = fail(p, IRXPARS_SYNTAX);
-                    goto done;
-                }
-                Lfree(p->alloc, &tmp);
-                Lzeroinit(&tmp);
-
-                /* Skip continuation-comma before TO (SC28-1883-0 §3.2). */
-                while (cur_tok(p) != NULL &&
-                       cur_tok(p)->tok_type == TOK_COMMA &&
-                       (cur_tok(p)->tok_flags & TOKF_CONTINUATION) != 0)
-                {
-                    advance_tok(p);
-                }
-
-                /* TO */
-                if (!sym_matches(cur_tok(p), "TO"))
-                {
-                    rc = fail(p, IRXPARS_SYNTAX);
-                    goto done;
-                }
-                advance_tok(p);
-
-                /* end expression */
-                rc = parse_add(p, &tmp);
-                if (rc != IRXPARS_OK)
-                {
-                    goto done;
-                }
-                if (!lstr_to_long(&tmp, &f->ctrl_to))
-                {
-                    rc = fail(p, IRXPARS_SYNTAX);
-                    goto done;
-                }
-                Lfree(p->alloc, &tmp);
-                Lzeroinit(&tmp);
-
-                /* Skip continuation-comma before BY (SC28-1883-0 §3.2). */
-                while (cur_tok(p) != NULL &&
-                       cur_tok(p)->tok_type == TOK_COMMA &&
-                       (cur_tok(p)->tok_flags & TOKF_CONTINUATION) != 0)
-                {
-                    advance_tok(p);
-                }
-
-                /* Optional BY */
-                if (sym_matches(cur_tok(p), "BY"))
-                {
-                    advance_tok(p);
-                    rc = parse_add(p, &tmp);
-                    if (rc != IRXPARS_OK)
-                    {
-                        goto done;
-                    }
-                    if (!lstr_to_long(&tmp, &f->ctrl_by))
-                    {
-                        rc = fail(p, IRXPARS_SYNTAX);
-                        goto done;
-                    }
-                    Lfree(p->alloc, &tmp);
-                    Lzeroinit(&tmp);
-                }
-
-                /* Skip continuation-comma before WHILE/UNTIL (SC28-1883-0 §3.2). */
-                while (cur_tok(p) != NULL &&
-                       cur_tok(p)->tok_type == TOK_COMMA &&
-                       (cur_tok(p)->tok_flags & TOKF_CONTINUATION) != 0)
-                {
-                    advance_tok(p);
-                }
-
-                /* Optional WHILE/UNTIL: skip expression (future WP). */
-                if (sym_matches(cur_tok(p), "WHILE") ||
-                    sym_matches(cur_tok(p), "UNTIL"))
-                {
-                    advance_tok(p);
-                    rc = irx_pars_eval_expr(p, &tmp);
-                    if (rc != IRXPARS_OK)
-                    {
-                        goto done;
-                    }
-                    Lfree(p->alloc, &tmp);
-                    Lzeroinit(&tmp);
-                }
-
-                /* Set initial ctrl var value. */
-                rc = set_var_long(p, f->ctrl_name, f->ctrl_name_len,
-                                  f->ctrl_val);
-                if (rc != IRXPARS_OK)
-                {
-                    goto done;
-                }
-
-                /* Check initial condition: if start > end (BY>0) skip. */
-                int skip = 0;
-                if (f->ctrl_by >= 0 && f->ctrl_val > f->ctrl_to)
-                {
-                    skip = 1;
-                }
-                if (f->ctrl_by < 0 && f->ctrl_val < f->ctrl_to)
-                {
-                    skip = 1;
-                }
-                if (skip)
-                {
-                    int end_pos = find_end_after(p, p->tok_pos);
-                    if (end_pos < 0)
-                    {
-                        rc = fail(p, IRXPARS_SYNTAX);
-                        goto done;
-                    }
-                    irx_ctrl_frame_pop(p);
-                    p->tok_pos = end_pos;
-                    goto done;
-                }
-                goto body;
-            }
-        }
-    }
-
-    /* ---- DO n (repetitive count) ---- */
-    if (t != NULL && !tok_ends_clause(t))
-    {
-        /* Could be DO n where n is an expression. */
-        f->do_type = DO_COUNT;
-        rc = parse_add(p, &tmp);
-        if (rc != IRXPARS_OK)
-        {
-            goto done;
-        }
-        if (!lstr_to_long(&tmp, &f->ctrl_count))
-        {
-            rc = fail(p, IRXPARS_SYNTAX);
-            goto done;
-        }
-        Lfree(p->alloc, &tmp);
-        Lzeroinit(&tmp);
-        if (f->ctrl_count <= 0)
-        {
-            /* Zero or negative: skip entire body. */
-            int end_pos = find_end_after(p, p->tok_pos);
-            if (end_pos < 0)
-            {
-                rc = fail(p, IRXPARS_SYNTAX);
-                goto done;
-            }
-            irx_ctrl_frame_pop(p);
-            p->tok_pos = end_pos;
-            goto done;
-        }
-        f->ctrl_count--; /* already executing first iteration */
-        goto body;
-    }
-
-    /* ---- DO; ... END (simple group) ---- */
-    f->do_type = DO_SIMPLE;
-
-body:
     /* Record loop_start = first token of body (after header). */
     /* Eat any trailing EOC before the body so loop_start lands
      * on the first actual token. */
+    while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
     {
-        int end_pos;
-        while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
-        {
-            advance_tok(p);
-        }
-        f->loop_start = p->tok_pos;
-        end_pos = find_end_after(p, p->tok_pos);
-        if (end_pos < 0)
-        {
-            rc = fail(p, IRXPARS_SYNTAX);
-            goto done;
-        }
-        f->loop_end = end_pos;
+        advance_tok(p);
+    }
+    f->loop_start = p->tok_pos;
+    f->loop_end = find_end_after(p, p->tok_pos);
+    if (f->loop_end < 0)
+    {
+        return fail(p, IRXPARS_SYNTAX);
+    }
+    if (f->do_type == DO_SIMPLE)
+    {
+        return IRXPARS_OK;
     }
 
-done:
-    p->stop_set = IRX_STOP_NONE;
-    Lfree(p->alloc, &tmp);
+    /* The tests of the first pass; a loop that runs none is skipped. */
+    int again = 0;
+    rc = do_test(p, f, &again);
+    if (rc == IRXPARS_OK && !again)
+    {
+        p->tok_pos = f->loop_end;
+        irx_ctrl_frame_pop(p);
+    }
     return rc;
 }
 
@@ -1286,18 +1365,7 @@ static int kw_end(struct irx_parser *p)
         return fail(p, IRXPARS_SYNTAX);
     }
 
-    if (do_should_iterate(p, f))
-    {
-        /* Go back to loop body. */
-        p->tok_pos = f->loop_start;
-    }
-    else
-    {
-        /* Exit loop: tok_pos is already past END (set to loop_end). */
-        p->tok_pos = f->loop_end;
-        irx_ctrl_frame_pop(p);
-    }
-    return IRXPARS_OK;
+    return do_advance(p);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1310,7 +1378,6 @@ static int kw_iterate(struct irx_parser *p)
     int label_len = 0;
     int frame_idx;
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
-    struct irx_exec_frame *f;
 
     /* Optional label */
     if (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_SYMBOL &&
@@ -1328,62 +1395,10 @@ static int kw_iterate(struct irx_parser *p)
         return fail(p, IRXPARS_SYNTAX);
     }
 
-    f = &es->frames[frame_idx];
-
     /* Pop all frames above the target DO frame. */
     es->top = frame_idx + 1;
 
-    /* Advance the loop: for DO_CTRL increment ctrl var before jumping. */
-    if (f->do_type == DO_CTRL)
-    {
-        f->ctrl_val += f->ctrl_by;
-        /* Check bounds */
-        int in_range;
-        if (f->ctrl_by >= 0)
-        {
-            in_range = (f->ctrl_val <= f->ctrl_to);
-        }
-        else
-        {
-            in_range = (f->ctrl_val >= f->ctrl_to);
-        }
-        if (!in_range)
-        {
-            p->tok_pos = f->loop_end;
-            irx_ctrl_frame_pop(p);
-            return IRXPARS_OK;
-        }
-        set_var_long(p, f->ctrl_name, f->ctrl_name_len, f->ctrl_val);
-    }
-    else if (f->do_type == DO_WHILE)
-    {
-        /* Re-evaluate WHILE condition. */
-        Lstr cond;
-        long cv = 0;
-        Lzeroinit(&cond);
-        eval_at(p, f->cond_tok_pos, &cond);
-        lstr_to_long(&cond, &cv);
-        Lfree(p->alloc, &cond);
-        if (!cv)
-        {
-            p->tok_pos = f->loop_end;
-            irx_ctrl_frame_pop(p);
-            return IRXPARS_OK;
-        }
-    }
-    else if (f->do_type == DO_COUNT)
-    {
-        if (f->ctrl_count <= 0)
-        {
-            p->tok_pos = f->loop_end;
-            irx_ctrl_frame_pop(p);
-            return IRXPARS_OK;
-        }
-        f->ctrl_count--;
-    }
-
-    p->tok_pos = f->loop_start;
-    return IRXPARS_OK;
+    return do_advance(p);
 }
 
 /* ------------------------------------------------------------------ */

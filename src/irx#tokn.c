@@ -73,7 +73,7 @@ struct tok_ctx
 static const char *const s_kw_names[] = {
     "ADDRESS", "ARG", "BY", "CALL", "DO",
     "ELSE", "END", "ERROR", "EXIT", "EXTERNAL",
-    "FAILURE", "FOREVER", "HALT", "IF", "ITERATE",
+    "FAILURE", "FOR", "FOREVER", "HALT", "IF", "ITERATE",
     "LEAVE", "LINEIN", "NAME", "NOP", "NOTREADY",
     "NOVALUE", "NUMERIC", "OFF", "ON", "OTHERWISE",
     "PARSE", "PROCEDURE", "PULL", "RETURN", "SAY",

@@ -168,7 +168,7 @@ static void test_cf1_do_counted_loop(void)
                      "END\n") == IRXPARS_OK,
           "parser OK");
     CHECK(get_var_eq(a, pool, "X", "15"), "X = '15' (1+2+3+4+5)");
-    CHECK(get_var_eq(a, pool, "I", "5"), "I = '5' (final value)");
+    CHECK(get_var_eq(a, pool, "I", "6"), "I = '6' (final value)");
     vpool_destroy(pool);
 }
 
@@ -745,7 +745,7 @@ static void test_cf26_do_ctrl_neg_step(void)
                      "END\n") == IRXPARS_OK,
           "parser OK");
     CHECK(get_var_eq(a, pool, "X", "15"), "X = '15' (5+4+3+2+1)");
-    CHECK(get_var_eq(a, pool, "I", "1"), "I = '1' (final value)");
+    CHECK(get_var_eq(a, pool, "I", "0"), "I = '0' (final value)");
     vpool_destroy(pool);
 }
 
@@ -771,7 +771,7 @@ static void test_cf27_do_ctrl_step2(void)
                      "END\n") == IRXPARS_OK,
           "parser OK");
     CHECK(get_var_eq(a, pool, "X", "25"), "X = '25' (1+3+5+7+9)");
-    CHECK(get_var_eq(a, pool, "I", "9"), "I = '9' (final value)");
+    CHECK(get_var_eq(a, pool, "I", "11"), "I = '11' (final value)");
     vpool_destroy(pool);
 }
 
@@ -797,7 +797,7 @@ static void test_cf28_do_ctrl_step3(void)
                      "END\n") == IRXPARS_OK,
           "parser OK");
     CHECK(get_var_eq(a, pool, "X", "22"), "X = '22' (1+4+7+10)");
-    CHECK(get_var_eq(a, pool, "I", "10"), "I = '10' (final value)");
+    CHECK(get_var_eq(a, pool, "I", "13"), "I = '13' (final value)");
     vpool_destroy(pool);
 }
 
@@ -977,7 +977,7 @@ static void test_cf34_cont_if_then(void)
 /* CF#35 (AC4): DO i = 1 TO 10 with BY on the next line.
  *   do i = 1 to 10,
  *      by 2
- * Expected: I = 9 (last value ≤ 10), x = 1+3+5+7+9 = 25 */
+ * Expected: I = 11 (the value that ended the loop), x = 1+3+5+7+9 = 25 */
 static void test_cf35_cont_do_by(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
@@ -1001,7 +1001,7 @@ static void test_cf35_cont_do_by(void)
                     "end\n");
     CHECK(rc == IRXPARS_OK, "parse OK");
     CHECK(get_var_eq(a, pool, "X", "25"), "X = '25' (1+3+5+7+9)");
-    CHECK(get_var_eq(a, pool, "I", "9"), "I = '9' (last executed value)");
+    CHECK(get_var_eq(a, pool, "I", "11"), "I = '11' (final value)");
     vpool_destroy(pool);
 }
 

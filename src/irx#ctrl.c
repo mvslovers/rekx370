@@ -94,6 +94,8 @@ static int exec_stack_grow(struct irx_exec_stack *es)
         return -1;
     }
 
+    /* New slots hold no strings yet. */
+    memset(new_frames, 0, new_size);
     if (es->top > 0 && es->frames != NULL)
     {
         memcpy(new_frames, es->frames,
@@ -174,6 +176,11 @@ void irx_ctrl_cleanup(struct irx_parser *p)
     {
         if (es->frames != NULL && es->cap > 0)
         {
+            for (int i = 0; i < es->cap; i++)
+            {
+                Lfree(es->alloc, &es->frames[i].ctrl_to);
+                Lfree(es->alloc, &es->frames[i].ctrl_by);
+            }
             es->alloc->dealloc(es->frames,
                                (size_t)es->cap * sizeof(struct irx_exec_frame),
                                es->alloc->ctx);
@@ -278,11 +285,15 @@ struct irx_exec_frame *irx_ctrl_frame_push(struct irx_parser *p,
         }
     }
     frame = &es->frames[es->top++];
+    /* The strings of the slot stay for the next loop here. */
+    Lstr ctrl_to = frame->ctrl_to;
+    Lstr ctrl_by = frame->ctrl_by;
     memset(frame, 0, sizeof(*frame));
+    frame->ctrl_to = ctrl_to;
+    frame->ctrl_by = ctrl_by;
     frame->frame_type = frame_type;
     frame->loop_end = -1;
     frame->select_end = -1;
-    frame->first_iter = 1;
     return frame;
 }
 

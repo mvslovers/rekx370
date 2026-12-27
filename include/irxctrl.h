@@ -35,11 +35,14 @@ struct irx_vpool; /* used by FRAME_CALL for PROCEDURE EXPOSE (WP-17) */
 /* ================================================================== */
 
 #define DO_SIMPLE  0 /* DO; ... END  (execute body once)           */
-#define DO_FOREVER 1 /* DO FOREVER                                 */
+#define DO_FOREVER 1 /* DO FOREVER, DO WHILE, DO UNTIL             */
 #define DO_COUNT   2 /* DO n  (fixed-count repetitive)             */
-#define DO_CTRL    3 /* DO i = start TO end [BY step]              */
-#define DO_WHILE   4 /* DO WHILE cond  (pre-test)                  */
-#define DO_UNTIL   5 /* DO UNTIL cond  (post-test)                 */
+#define DO_CTRL    3 /* DO i = start [TO end] [BY step] [FOR n]    */
+
+/* The conditional phrase that may follow every repetitor. */
+#define DO_COND_NONE  0
+#define DO_COND_WHILE 1 /* tested in front of the body             */
+#define DO_COND_UNTIL 2 /* tested behind the body                  */
 
 /* Maximum name length for a control variable or DO label. */
 #define CTRL_NAME_MAX 64
@@ -90,25 +93,27 @@ struct irx_exec_frame
     int loop_start; /* tok_pos of first body token                */
     int loop_end;   /* tok_pos of first token AFTER matching END  */
 
-    /* Controlled loop (DO_CTRL) */
+    /* Controlled loop (DO_CTRL).  The value is the control variable's
+     * own.  Limit and step are numbers as strings; a stack slot keeps
+     * them for its next loop and irx_ctrl_cleanup frees them. */
     char ctrl_name[CTRL_NAME_MAX];
     int ctrl_name_len;
-    long ctrl_val; /* current value of the control variable      */
-    long ctrl_to;  /* limit (inclusive)                          */
-    long ctrl_by;  /* step (default 1)                           */
+    Lstr ctrl_to;    /* limit (inclusive), if has_to          */
+    Lstr ctrl_by;    /* step                                  */
+    int has_to;      /* 1 = TO phrase present                 */
+    int by_negative; /* 1 = step is negative                  */
 
-    /* Repetitive loop (DO_COUNT) */
-    long ctrl_count; /* remaining iterations                       */
+    /* DO n, and the FOR phrase of a controlled loop */
+    int has_count;
+    long ctrl_count; /* passes left                           */
 
-    /* Conditional loops (DO_WHILE / DO_UNTIL) */
-    int cond_tok_pos; /* tok_pos of the WHILE/UNTIL expression      */
+    /* WHILE / UNTIL */
+    int do_cond;      /* DO_COND_*                            */
+    int cond_tok_pos; /* tok_pos of the WHILE/UNTIL expression */
 
     /* Label associated with this DO (for ITERATE/LEAVE label) */
     char do_label[CTRL_NAME_MAX];
     int do_label_len;
-
-    /* First iteration flag for DO_UNTIL (body must execute once) */
-    int first_iter;
 
     /* --- FRAME_CALL fields --------------------------------------- */
     int call_return_pos; /* tok_pos to resume after RETURN         */
