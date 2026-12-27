@@ -83,14 +83,14 @@ int irx_init_findenvb(struct envblock **out_envblock,
 /* ------------------------------------------------------------------ */
 /*  irx_init_chekenvb - validate an ENVBLOCK address                 */
 /*                                                                    */
-/*  Checks (1) that the caller-supplied address carries the           */
-/*  'ENVBLOCK' eye-catcher and (2) that it is registered in an        */
-/*  active IRXANCHR slot.                                             */
+/*  Checks (1) that the caller-supplied address is registered in an   */
+/*  active IRXANCHR slot and (2) that it carries the 'ENVBLOCK'       */
+/*  eye-catcher.  An address that is not registered is never read.    */
 /*                                                                    */
 /*  Parameters:                                                       */
 /*    envblock        - address to validate (may be NULL).            */
-/*    out_reason_code - [OUT] 0=ok, 4=bad eye-catcher,               */
-/*                       8=not in IRXANCHR.                           */
+/*    out_reason_code - [OUT] 0=ok, 4=NULL, or registered with a      */
+/*                       bad eye-catcher, 8=not in IRXANCHR.          */
 /*                                                                    */
 /*  Returns: 0=valid (RC=0), 20=invalid (RC=20, RSN set).            */
 /* ------------------------------------------------------------------ */

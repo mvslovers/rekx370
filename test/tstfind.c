@@ -22,10 +22,12 @@
 /*  CHEKENVB:                                                         */
 /*  C1: NULL envblock — RC=20, RSN=4                                  */
 /*  C2: Valid envblock in IRXANCHR — RC=0                             */
-/*  C3: Stack envblock with bad eye-catcher — RC=20, RSN=4           */
+/*  C3: Stack envblock with bad eye-catcher, not in IRXANCHR —       */
+/*      RC=20, RSN=8                                                  */
 /*  C4: Stack envblock with correct eye-catcher, not in IRXANCHR —   */
 /*      RC=20, RSN=8                                                  */
 /*  C5: via irx_init_dispatch("CHEKENVB") — same result as direct    */
+/*  C6: Envblock in IRXANCHR with bad eye-catcher — RC=20, RSN=4     */
 /*                                                                    */
 /*  Cross-compile build:                                              */
 /*    gcc -I include -I contrib/lstring370-0.1.0-dev/include \        */
@@ -360,7 +362,7 @@ static void test_c2_valid_envblock(void)
 }
 
 /* ------------------------------------------------------------------ */
-/*  C3: Stack envblock with wrong eye-catcher — RC=20, RSN=4          */
+/*  C3: Not in IRXANCHR, wrong eye-catcher — RC=20, RSN=8             */
 /* ------------------------------------------------------------------ */
 
 static void test_c3_bad_eyecatcher(void)
@@ -379,7 +381,7 @@ static void test_c3_bad_eyecatcher(void)
     rc = irx_init_chekenvb(&fake, &reason);
 
     CHECK(rc == 20, "chekenvb returns 20 for bad eye-catcher");
-    CHECK(reason == 4, "reason code is 4 for bad eye-catcher");
+    CHECK(reason == 8, "reason code is 8 (not registered)");
 }
 
 /* ------------------------------------------------------------------ */
@@ -432,7 +434,39 @@ static void test_c5_dispatch_chekenvb(void)
     rc = irx_init_dispatch("CHEKENVB", NULL, NULL, 0, &eb, &reason);
 
     CHECK(rc == 20, "dispatch CHEKENVB returns 20 for bad eye-catcher");
-    CHECK(reason == 4, "dispatch CHEKENVB reason is 4");
+    CHECK(reason == 8, "dispatch CHEKENVB reason is 8");
+}
+
+/* ------------------------------------------------------------------ */
+/*  C6: In IRXANCHR but wrong eye-catcher — RC=20, RSN=4              */
+/* ------------------------------------------------------------------ */
+
+static void test_c6_registered_bad_eyecatcher(void)
+{
+    struct envblock *envblk = NULL;
+    int reason = -1;
+    int rc;
+
+    printf("\n--- C6: chekenvb - registered, bad eye-catcher ---\n");
+
+    irx_anchor_table_reset();
+
+    rc = irx_init_initenvb(NULL, NULL, 0, &envblk, &reason);
+    if (rc != 0 || envblk == NULL)
+    {
+        printf("  SKIP: irx_init_initenvb failed - cannot run C6\n");
+        return;
+    }
+
+    memcpy(envblk->envblock_id, "GARBAGE!", 8);
+    reason = -1;
+    rc = irx_init_chekenvb(envblk, &reason);
+
+    CHECK(rc == 20, "chekenvb returns 20 for a damaged envblock");
+    CHECK(reason == 4, "reason code is 4 for a damaged envblock");
+
+    memcpy(envblk->envblock_id, ENVBLOCK_ID, 8);
+    irxterm(envblk);
 }
 
 /* ================================================================== */
@@ -914,6 +948,7 @@ int main(void)
     test_c3_bad_eyecatcher();
     test_c4_not_in_anchor();
     test_c5_dispatch_chekenvb();
+    test_c6_registered_bad_eyecatcher();
 
 #ifndef __MVS__
     test_f6_stage1a_cache_hit();

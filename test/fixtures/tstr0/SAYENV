@@ -1,0 +1,3 @@
+/* sayenv */
+say 'TSTR0'
+exit 5

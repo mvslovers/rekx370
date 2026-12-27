@@ -635,6 +635,24 @@ host = false
 sources = ["test/tstdead.c", "src/irx#anch.c", "src/irx#svc.c", "test/trxcall.asm", "test/trxldc.asm"]
 
 # ---------------------------------------------------------------
+# TSTR0 - GitHub #361: PGM=IRXJCL with any content of register 0,
+# through the production modules.  The assembler stubs stay last, as
+# for TSTCONC.
+# ---------------------------------------------------------------
+[[test]]
+name = "TSTR0"
+rent = false
+reus = false
+host = false
+sources = ["test/tstr0.c", "test/trxjcl.asm", "test/trxcall.asm", "test/trxldc.asm"]
+[[test.fixture]]
+dd = "SYSEXEC"
+members = [
+  "test/fixtures/tstjcl/EXIT7",
+  "test/fixtures/tstr0/SAYENV",
+]
+
+# ---------------------------------------------------------------
 # TSTINIT - WP-I1c.1 IRXINIT INITENVB C-Core unit tests.
 # Tests irx_init_initenvb() and the irxinit() compat wrapper.
 # Full Phase 1 + Phase 2 + EXEC + ARIT dep chain (see TSTANCH).

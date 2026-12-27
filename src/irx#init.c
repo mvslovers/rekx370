@@ -1098,16 +1098,19 @@ int irx_init_findenvb(struct envblock **out_envblock, int *out_reason_code)
 /*  irx_init_chekenvb — CHEKENVB C-core (WP-I1c.2)                   */
 /*                                                                    */
 /*  Validates a caller-supplied ENVBLOCK address by checking          */
-/*  (1) the 'ENVBLOCK' eye-catcher at offset +0 and                  */
-/*  (2) that the address appears in an active IRXANCHR slot.          */
+/*  (1) that the address appears in an active IRXANCHR slot and       */
+/*  (2) the 'ENVBLOCK' eye-catcher at offset +0.                      */
+/*                                                                    */
+/*  The order matters: the address may be anything, IRXJCL passes on  */
+/*  what it finds in R0.  The search compares addresses only; the     */
+/*  storage is read once the address is known to be registered        */
+/*  (GitHub #361).                                                    */
 /*                                                                    */
 /*  Returns: 0=valid, 20=invalid (out_reason_code set).              */
 /* ================================================================== */
 
 int irx_init_chekenvb(struct envblock *envblock, int *out_reason_code)
 {
-    irxanchr_entry_t *slot;
-
     if (out_reason_code == NULL)
     {
         return 20;
@@ -1115,19 +1118,21 @@ int irx_init_chekenvb(struct envblock *envblock, int *out_reason_code)
 
     *out_reason_code = 0;
 
-    /* NULL or missing eye-catcher — cannot be a valid ENVBLOCK. */
-    if (envblock == NULL ||
-        memcmp(envblock->envblock_id, ENVBLOCK_ID, 8) != 0)
+    if (envblock == NULL)
     {
         *out_reason_code = 4;
         return 20;
     }
 
-    /* Eye-catcher is present; confirm it is registered in IRXANCHR. */
-    slot = irx_anchor_find_by_envblock(envblock);
-    if (slot == NULL)
+    if (irx_anchor_find_by_envblock(envblock) == NULL)
     {
         *out_reason_code = 8;
+        return 20;
+    }
+
+    if (memcmp(envblock->envblock_id, ENVBLOCK_ID, 8) != 0)
+    {
+        *out_reason_code = 4;
         return 20;
     }
 
