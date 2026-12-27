@@ -26,6 +26,7 @@ struct envblock; /* forward decl to avoid circular include */
 #define SYNTAX_CTL_STACK    11 /* control stack full               */
 #define SYNTAX_NO_LABEL     16 /* label not found                  */
 #define SYNTAX_UNEXP_PROC   17 /* unexpected PROCEDURE             */
+#define SYNTAX_NO_SYMBOL    20 /* symbol expected                  */
 #define SYNTAX_WHOLE_NUMBER 26 /* invalid whole number             */
 #define SYNTAX_BAD_RESULT   33 /* invalid expression result        */
 #define SYNTAX_BAD_BOOL     34 /* logical value not 0 or 1         */

@@ -185,6 +185,10 @@ whole-program fallback to token-walk.
   `ADDRESS env command` was consumed without effect on both paths. **Done**
   (2026-12-26): both compile to `OP_COMMAND`, which sets RC to -3 and raises
   FAILURE / ERROR; the token walk does the same. Running the commands is #343.
+- ~~**#344**~~ — `UPPER`, `PUSH`, `QUEUE` and `PULL` were skipped silently.
+  **Done** (2026-12-27): `UPPER` is compiled (`OP_UPPER`, `OP_UPPER_STEM`) and
+  runs in the token walk too; `PUSH`, `QUEUE` and `PULL` end with error 48 until
+  the data stack (#285) exists.
 - ~~**#351**~~ — `SIGNAL` and a trapped condition left all routines on the
   bytecode path, so a handler in a routine could not RETURN. **Done**
   (2026-12-27): the routine stays active with its variables and arguments, and
@@ -228,6 +232,8 @@ Open items:
 - **Token-walk's own defects** — discovered while building bytecode equivalence
   tests. The token-walk is *not* a gold standard; it is wrong in several places
   where the bytecode is right (the true reference is SC28-1883-0):
+  - **SYNTAX trap** (#358) — `SIGNAL ON SYNTAX` does not trap in the token
+    walk: the exec ends with the error instead.
   - **WP-TW-DECDO** — `do j=1.1 to 2.2 by 1.1` steps wrong in token-walk.
   - **WP-TW-STEMRESET** — bare-stem assignment doesn't clear tails (bytecode
     fixed via #186; token-walk still has the bug). Academic until/unless

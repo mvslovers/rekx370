@@ -5317,12 +5317,12 @@ done:
 /*  Command clause                                                    */
 /* ------------------------------------------------------------------ */
 
-/* Instructions this path does not implement yet (#263, #344).  Their
- * clause ends up here; it is evaluated, discarded and is no command. */
+/* Instructions this path does not implement yet (#263).  Their clause
+ * ends up here; it is evaluated, discarded and is no command. */
 static int is_unimplemented_instruction(const struct irx_token *t)
 {
     static const char *const words[] = {
-        "DROP", "INTERPRET", "OPTIONS", "PULL", "PUSH", "QUEUE", "UPPER"};
+        "DROP", "INTERPRET", "OPTIONS"};
 
     if (t->tok_type != TOK_SYMBOL || t->tok_upper == NULL)
     {
@@ -5355,6 +5355,141 @@ static int exec_command(struct irx_parser *p)
     }
     Lfree(p->alloc, &tmp);
     return rc;
+}
+
+/* ------------------------------------------------------------------ */
+/*  UPPER name [name ...]  (SC28-1883-0 p.69)                         */
+/* ------------------------------------------------------------------ */
+
+/* A symbol that names a simple or compound variable: not a constant
+ * symbol and not a stem. */
+static int is_upper_name(const struct irx_token *t)
+{
+    if (t == NULL || t->tok_type != TOK_SYMBOL ||
+        (t->tok_flags & TOKF_CONSTANT))
+    {
+        return 0;
+    }
+    return !(t->tok_flags & TOKF_COMPOUND) ||
+           memchr(t->tok_text, '.', t->tok_length) !=
+               t->tok_text + t->tok_length - 1;
+}
+
+/* Translate the variable `t` names; one without a value is left alone. */
+static int upper_variable(struct irx_parser *p, const struct irx_token *t)
+{
+    Lstr name;
+    Lstr value;
+    int rc = IRXPARS_OK;
+
+    Lzeroinit(&name);
+    Lzeroinit(&value);
+
+    if (t->tok_flags & TOKF_COMPOUND)
+    {
+        rc = resolve_compound_name(p, t, &name);
+    }
+    else if (set_upper_from_tok(p->alloc, &name, t) != LSTR_OK)
+    {
+        rc = fail(p, IRXPARS_NOMEM);
+    }
+
+    if (rc == IRXPARS_OK && vpool_get(p->vpool, &name, &value) == VPOOL_OK)
+    {
+        upper_bytes(value.pstr, value.len);
+        if (vpool_set(p->vpool, &name, &value) != VPOOL_OK)
+        {
+            rc = fail(p, IRXPARS_NOMEM);
+        }
+    }
+
+    Lfree(p->alloc, &name);
+    Lfree(p->alloc, &value);
+    return rc;
+}
+
+static int kw_upper(struct irx_parser *p)
+{
+    int names = 0;
+
+    for (;;)
+    {
+        const struct irx_token *t = cur_tok(p);
+
+        while (t != NULL && t->tok_type == TOK_COMMA &&
+               (t->tok_flags & TOKF_CONTINUATION) != 0)
+        {
+            advance_tok(p);
+            t = cur_tok(p);
+        }
+        if (tok_ends_clause(t) && names > 0)
+        {
+            return IRXPARS_OK;
+        }
+        if (!is_upper_name(t))
+        {
+            irx_cond_raise(p->envblock, SYNTAX_NO_SYMBOL, 0, NULL);
+            return fail(p, IRXPARS_SYNTAX);
+        }
+
+        int rc = upper_variable(p, t);
+        if (rc != IRXPARS_OK)
+        {
+            return rc;
+        }
+        advance_tok(p);
+        names++;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  PUSH, QUEUE, PULL: error 48 until there is a data stack (#285)    */
+/* ------------------------------------------------------------------ */
+
+static int kw_pull(struct irx_parser *p)
+{
+    irx_cond_raise(p->envblock, SYNTAX_SYSTEM, 0, NULL);
+    return fail(p, IRXPARS_SYNTAX);
+}
+
+/* PUSH and QUEUE evaluate their expression first, so that an error in it
+ * is the one reported. */
+static int kw_push(struct irx_parser *p)
+{
+    if (!tok_ends_clause(cur_tok(p)))
+    {
+        Lstr line;
+        Lzeroinit(&line);
+        int rc = irx_pars_eval_expr(p, &line);
+        Lfree(p->alloc, &line);
+        if (rc != IRXPARS_OK)
+        {
+            return rc;
+        }
+    }
+    return kw_pull(p);
+}
+
+/* These four are not in g_keyword_table: a word of that table also ends
+ * an expression, and `say a queue` has to stay a concatenation. */
+static const struct irx_keyword g_clause_only_table[] = {
+    {"PULL", kw_pull},
+    {"PUSH", kw_push},
+    {"QUEUE", kw_push},
+    {"UPPER", kw_upper}};
+
+static const struct irx_keyword *find_clause_only(const struct irx_token *t)
+{
+    for (size_t i = 0;
+         i < sizeof(g_clause_only_table) / sizeof(g_clause_only_table[0]); i++)
+    {
+        if (t->tok_upper != NULL &&
+            strcmp(t->tok_upper, g_clause_only_table[i].kw_name) == 0)
+        {
+            return &g_clause_only_table[i];
+        }
+    }
+    return NULL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -5472,6 +5607,14 @@ static int exec_clause(struct irx_parser *p)
                 advance_tok(p);
                 return kw->kw_handler(p);
             }
+        }
+
+        const struct irx_keyword *only = find_clause_only(t0);
+        if (only != NULL)
+        {
+            proc_allowed_clear(p);
+            advance_tok(p);
+            return only->kw_handler(p);
         }
     }
 

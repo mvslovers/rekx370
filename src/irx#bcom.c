@@ -3846,12 +3846,12 @@ static int bc_env_sym(struct bcom_ctx *ctx, const struct irx_token *t)
 }
 
 /* Words that open an instruction which is not compiled here: those not
- * implemented yet (#263, #344) and the keywords that are an error at the
- * start of a clause.  They are not commands (SC28-1883-0 p.27). */
+ * implemented yet (#263) and the keywords that are an error at the start
+ * of a clause.  They are not commands (SC28-1883-0 p.27). */
 static int bc_is_not_command(const struct bcom_ctx *ctx)
 {
     static const char *const words[] = {
-        "INTERPRET", "OPTIONS", "PULL", "PUSH", "QUEUE", "UPPER",
+        "INTERPRET", "OPTIONS",
         "ELSE", "END", "OTHERWISE", "THEN", "WHEN"};
 
     for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
@@ -3862,6 +3862,117 @@ static int bc_is_not_command(const struct bcom_ctx *ctx)
         }
     }
     return 0;
+}
+
+/* Skip what is left of the clause, after an OP_RAISE that stands for
+ * it. */
+static void bc_skip_clause(struct bcom_ctx *ctx)
+{
+    while (!tok_ends_clause(ctx))
+    {
+        ctx->pos++;
+    }
+}
+
+/* One name of an UPPER list: OP_UPPER for a simple symbol, the tails and
+ * OP_UPPER_STEM for a compound one.  Returns 0, without consuming a
+ * token, when the token names no such variable: a constant symbol, a
+ * stem or no symbol at all. */
+static int bc_upper_name(struct bcom_ctx *ctx)
+{
+    const struct irx_token *t = tok_at(ctx, 0);
+
+    if (t == NULL || t->tok_type != TOK_SYMBOL ||
+        (t->tok_flags & TOKF_CONSTANT))
+    {
+        return 0;
+    }
+
+    const char *txt = (t->tok_upper != NULL) ? t->tok_upper : t->tok_text;
+
+    if (!(t->tok_flags & TOKF_COMPOUND))
+    {
+        int si = add_sym(ctx, txt);
+        if (si >= 0)
+        {
+            ctx->pos++;
+            emit_byte(ctx, OP_UPPER);
+            emit_u16(ctx, si);
+        }
+        return 1;
+    }
+
+    int tlen = (int)t->tok_length;
+    int dot_pos = 0;
+    while (dot_pos < tlen && txt[dot_pos] != '.')
+    {
+        dot_pos++;
+    }
+    if (dot_pos == tlen - 1)
+    {
+        return 0; /* a stem */
+    }
+
+    int stem_si;
+    int tail_count = bc_compound_tails(ctx, txt, tlen, dot_pos, &stem_si);
+    if (tail_count >= 0 && ctx->rc == IRXBC_OK)
+    {
+        ctx->pos++;
+        emit_byte(ctx, OP_UPPER_STEM);
+        emit_u16(ctx, stem_si);
+        emit_byte(ctx, (unsigned char)tail_count);
+    }
+    return 1;
+}
+
+/* UPPER name [name ...] (SC28-1883-0 p.69).  An empty list or a token
+ * that names no variable is error 20 when the clause runs, after the
+ * names to its left. */
+static void bc_upper_stmt(struct bcom_ctx *ctx)
+{
+    int names = 0;
+
+    ctx->pos++; /* consume UPPER */
+    while (ctx->rc == IRXBC_OK)
+    {
+        while (tok_is_cont_comma(ctx, 0))
+        {
+            ctx->pos++;
+        }
+        if (tok_ends_clause(ctx) && names > 0)
+        {
+            return;
+        }
+        if (!bc_upper_name(ctx))
+        {
+            emit_byte(ctx, OP_RAISE);
+            emit_byte(ctx, SYNTAX_NO_SYMBOL);
+            bc_skip_clause(ctx);
+            return;
+        }
+        names++;
+    }
+}
+
+/* PUSH, QUEUE and PULL: error 48 until there is a data stack (#285).
+ * PUSH and QUEUE evaluate their expression first, so that an error in it
+ * is the one reported; its value is discarded. */
+static void bc_stack_stmt(struct bcom_ctx *ctx, int has_expr)
+{
+    ctx->pos++; /* consume PUSH, QUEUE or PULL */
+    if (has_expr && !tok_ends_clause(ctx))
+    {
+        bc_expr(ctx);
+        if (ctx->rc != IRXBC_OK)
+        {
+            return;
+        }
+        emit_byte(ctx, OP_POP);
+        emit_byte(ctx, 1);
+    }
+    emit_byte(ctx, OP_RAISE);
+    emit_byte(ctx, SYNTAX_SYSTEM);
+    bc_skip_clause(ctx);
 }
 
 /* ================================================================== */
@@ -4616,6 +4727,25 @@ static void bc_stmt(struct bcom_ctx *ctx)
             }
             emit_store(ctx, si);
         }
+        return;
+    }
+
+    /* After the assignment test: `queue = 5` assigns to a variable. */
+    if (tok_kw(ctx, 0, "UPPER"))
+    {
+        bc_upper_stmt(ctx);
+        return;
+    }
+
+    if (tok_kw(ctx, 0, "PUSH") || tok_kw(ctx, 0, "QUEUE"))
+    {
+        bc_stack_stmt(ctx, 1);
+        return;
+    }
+
+    if (tok_kw(ctx, 0, "PULL"))
+    {
+        bc_stack_stmt(ctx, 0);
         return;
     }
 

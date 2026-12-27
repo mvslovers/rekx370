@@ -148,6 +148,7 @@ The `OP_SIZE(op)` macro in `irxbops.h` returns the total byte size
 | `OP_LOAD` | 0x20 | 3 | → val | `sym_idx:u16`; load variable into slot |
 | `OP_STORE` | 0x21 | 3 | val → | `sym_idx:u16`; pop TOS and store into variable |
 | `OP_DROP` | 0x22 | 3 | — | `sym_idx:u16`; DROP variable |
+| `OP_UPPER` | 0xA2 | 3 | — | `sym_idx:u16`; translate the variable's value to upper case (§3.15) |
 
 ### 3.3 Phase 2 — Arithmetic (WP-BC-02)
 
@@ -317,6 +318,7 @@ eval stack before the compound opcode.
 | `OP_LOAD_STEM` | 0x8E | 4 | `stem_sym:u16`, `tail_count:u8` — load compound var |
 | `OP_STORE_STEM` | 0x8F | 4 | `stem_sym:u16`, `tail_count:u8` — store compound var |
 | `OP_DROP_STEM` | 0x90 | 4 | `stem_sym:u16`, `tail_count:u8` — DROP; `tail_count=0` drops all |
+| `OP_UPPER_STEM` | 0xA3 | 4 | `stem_sym:u16`, `tail_count:u8` — UPPER a compound var; `tail_count` is never 0 (§3.15) |
 | `OP_PVAR_STEM` | 0x91 | 4 | `stem_sym:u16`, `tail_count:u8` — PARSE target: compound var |
 | `OP_PULL_FROM_QUEUE` | 0x92 | 1 | Push next external queue line (WP-33b stub; raises `IRXBC_ERR_UNSUP`) |
 
@@ -530,6 +532,8 @@ raises only when the clause runs, so the clauses before it still run: an
 expression nested past `IRX_EXPR_NEST_MAX` (error 39, #294), and a block past
 the control stack (`IRX_CTL_STACK_MAX`) or with the C stack short (error 11,
 #296). The rest of the innermost parenthesis or enclosing block is skipped.
+It also stands for a wrong argument of `UPPER` and for the data stack
+instructions (§3.15), where the rest of the clause is skipped.
 
 **Forms compiled:**
 - `NUMERIC DIGITS expr` → `bc_expr` + `OP_SET_NUMERIC NUMSUB_DIGITS`
@@ -560,10 +564,28 @@ expression followed by `OP_COMMAND`.  Commands are not routed to a host
 environment yet (#343): the VM does not read `env_sym`, sets `RC` to -3
 (`CMD_RC_NOT_FOUND`) and raises the condition as described in §3.11.
 
-A clause that opens with `INTERPRET`, `OPTIONS`, `PULL`, `PUSH`, `QUEUE` or
-`UPPER` is an instruction that is not implemented yet (#263, #344), not a
-command, and `THEN`, `ELSE`, `WHEN`, `OTHERWISE` and `END` out of place are
-errors: all of these stay `IRXBC_ERR_UNSUP`.
+A clause that opens with `INTERPRET` or `OPTIONS` is an instruction that is
+not implemented yet (#263), not a command, and `THEN`, `ELSE`, `WHEN`,
+`OTHERWISE` and `END` out of place are errors: all of these stay
+`IRXBC_ERR_UNSUP`.
+
+### 3.15 UPPER and the data stack instructions (#344)
+
+`UPPER a b.i` compiles to one `OP_UPPER` or `OP_UPPER_STEM` per name, left to
+right; the tails of a compound symbol are pushed first, as for `DROP`.  The VM
+translates the value in place in the variable pool.  A variable without a
+value is left without one and raises NOVALUE where that is trapped, which is
+why the compiler does not use `OP_LOAD` plus `OP_STORE`.  An empty list, a
+constant symbol, a stem or any other token compiles to `OP_RAISE 20` behind the
+names to its left (SC28-1883-0 p.69, message IRX0020I).
+
+There is no data stack yet (#285).  `PULL` compiles to `OP_RAISE 48`; `PUSH`
+and `QUEUE` compile their expression, `OP_POP 1` and `OP_RAISE 48`, so that an
+error in the expression is the one reported.
+
+The token walk dispatches `UPPER`, `PUSH`, `QUEUE` and `PULL` from
+`g_clause_only_table`, not from `g_keyword_table`: a word of the latter also
+ends an expression, and these four stay usable as variable names inside one.
 
 ---
 

@@ -368,6 +368,25 @@ static void test_disasm(struct envblock *env)
         }
     }
 
+    /* UPPER takes a symbol index, not a jump offset.  Its compound form
+     * names the stem and the number of tails. */
+    bc = NULL;
+    rc = irx_bc_compile(env, "upper a b.i.2", (int)strlen("upper a b.i.2"), &bc,
+                        NULL, NULL);
+    CHECK(rc == IRXBC_OK, "compile UPPER for disasm");
+    if (bc != NULL)
+    {
+        irx_bc_disasm(bc, buf, (int)sizeof(buf));
+        CHECK(strstr(buf, ": UPPER [0] = A\n") != NULL,
+              "disasm: UPPER shows its symbol");
+        CHECK(strstr(buf, ": UPPER_STEM [1] = B. tails=2\n") != NULL,
+              "disasm: UPPER_STEM shows its stem and tails");
+        {
+            void *p = bc;
+            irxstor(RXSMFRE, 0, &p, env);
+        }
+    }
+
     /* NULL container returns -1 */
     n = irx_bc_disasm(NULL, buf, (int)sizeof(buf));
     CHECK(n == -1, "disasm(NULL) == -1");
