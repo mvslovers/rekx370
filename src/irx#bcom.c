@@ -859,7 +859,7 @@ static void emit_load(struct bcom_ctx *ctx, int si)
  * of its caller, and its loops must not reach the caller's limit. */
 static void make_do_sym(char *buf, int serial, const char *suffix)
 {
-    sprintf(buf, "__DO%d_%s", serial, suffix);
+    snprintf(buf, BCOM_DO_SYM_LEN, "__DO%d_%s", serial, suffix);
 }
 
 /* ================================================================== */

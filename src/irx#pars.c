@@ -1067,6 +1067,48 @@ static int do_count(struct irx_parser *p, struct irx_exec_frame *f)
     return rc;
 }
 
+/* A step of 0 counts as not negative (p.36). */
+static int do_step_sign(struct irx_parser *p, struct irx_exec_frame *f)
+{
+    Lstr zero;
+    int cmp = 0;
+    Lzeroinit(&zero);
+
+    if (lstr_set_bytes(p->alloc, &zero, "0", 1) != LSTR_OK)
+    {
+        return fail(p, IRXPARS_NOMEM);
+    }
+    int arc = irx_arith_compare(p->envblock, &f->ctrl_by, &zero, &cmp);
+    Lfree(p->alloc, &zero);
+    if (arc != IRXPARS_OK)
+    {
+        return fail(p, arc);
+    }
+    f->by_negative = cmp < 0;
+    return IRXPARS_OK;
+}
+
+/* Set the control variable to the value of expri, without the blanks
+ * around it. */
+static int set_initial_value(struct irx_parser *p,
+                             const struct irx_exec_frame *f,
+                             const PLstr start)
+{
+    const char *first = (const char *)start->pstr;
+    int len = (int)start->len;
+
+    while (len > 0 && isspace((unsigned char)first[0]))
+    {
+        first++;
+        len--;
+    }
+    while (len > 0 && isspace((unsigned char)first[len - 1]))
+    {
+        len--;
+    }
+    return set_var_str(p, f->ctrl_name, f->ctrl_name_len, first, len);
+}
+
 /* name = expri [TO exprt] [BY exprb] [FOR exprf], the three phrases in
  * any order (p.35).  All expressions are evaluated before the variable
  * gets its initial value (p.36). */
@@ -1124,37 +1166,11 @@ static int do_control(struct irx_parser *p, struct irx_exec_frame *f)
     }
     if (rc == IRXPARS_OK)
     {
-        int cmp = 0;
-        if (lstr_set_bytes(p->alloc, &tmp, "0", 1) != LSTR_OK)
-        {
-            rc = fail(p, IRXPARS_NOMEM);
-        }
-        else
-        {
-            int arc =
-                irx_arith_compare(p->envblock, &f->ctrl_by, &tmp, &cmp);
-            if (arc != IRXPARS_OK)
-            {
-                rc = fail(p, arc);
-            }
-            f->by_negative = cmp < 0;
-        }
+        rc = do_step_sign(p, f);
     }
     if (rc == IRXPARS_OK)
     {
-        /* The initial value without the blanks around it. */
-        const char *first = (const char *)start.pstr;
-        int len = (int)start.len;
-        while (len > 0 && isspace((unsigned char)first[0]))
-        {
-            first++;
-            len--;
-        }
-        while (len > 0 && isspace((unsigned char)first[len - 1]))
-        {
-            len--;
-        }
-        rc = set_var_str(p, f->ctrl_name, f->ctrl_name_len, first, len);
+        rc = set_initial_value(p, f, &start);
     }
 
     Lfree(p->alloc, &start);
@@ -1334,7 +1350,7 @@ static int kw_do(struct irx_parser *p)
 
 static int kw_end(struct irx_parser *p)
 {
-    struct irx_exec_frame *f = irx_ctrl_frame_top(p);
+    const struct irx_exec_frame *f = irx_ctrl_frame_top(p);
 
     /* Consume optional name after END (REXX allows END loopname). */
     if (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_SYMBOL &&
