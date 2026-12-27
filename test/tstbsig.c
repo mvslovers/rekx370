@@ -402,55 +402,6 @@ static void test_signal_do_frame_cleanup(struct envblock *env)
 }
 
 /* ------------------------------------------------------------------ */
-/*  test_signal_in_routine: SIGNAL when call_sp > 0                   */
-/*                                                                    */
-/*  The routine stays active: its variables are in effect at the      */
-/*  label and RETURN goes back to the caller (#351).                  */
-/* ------------------------------------------------------------------ */
-
-static void test_signal_in_routine(struct envblock *env)
-{
-    printf("\n--- SIGNAL inside a routine ---\n");
-
-    /* The label lies in the main part of the exec; EXIT there, still
-     * inside the routine, ends the exec. */
-    bc_only(env,
-            "CALL sub\n"
-            "SAY \"unreachable\"\n"
-            "done:\n"
-            "SAY \"after_signal\"\n"
-            "EXIT\n"
-            "sub:\n"
-            "SIGNAL done\n"
-            "RETURN\n",
-            "after_signal\n",
-            "signal from call subroutine");
-
-    /* Two nested PROCEDURE scopes: SIGNAL in B keeps both, and each
-     * RETURN goes back one level. */
-    bc_only(env,
-            "x = \"top\"\n"
-            "CALL A\n"
-            "SAY x\n"
-            "EXIT\n"
-            "A:\n"
-            "PROCEDURE\n"
-            "x = \"in_A\"\n"
-            "CALL B\n"
-            "SAY x\n"
-            "RETURN\n"
-            "B:\n"
-            "PROCEDURE\n"
-            "x = \"in_B\"\n"
-            "SIGNAL done\n"
-            "done:\n"
-            "SAY x\n"
-            "RETURN\n",
-            "in_B\nin_A\ntop\n",
-            "signal keeps two nested PROCEDURE scopes");
-}
-
-/* ------------------------------------------------------------------ */
 /*  main                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -479,7 +430,6 @@ int main(void)
     test_signal_value(env);
     test_signal_sigl(env);
     test_signal_do_frame_cleanup(env);
-    test_signal_in_routine(env);
 
     irxterm(env);
 

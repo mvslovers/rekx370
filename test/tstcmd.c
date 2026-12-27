@@ -422,6 +422,15 @@ static void test_traps(void)
            "failure: say 'f' arg(1)\nreturn\n",
            "f 1\nf 2\nback\n", "trap applies again after RETURN");
 
+    expect("call s\nsay 'no'\ndone: say 'after signal'\nexit\n"
+           "s: signal done\nreturn\n",
+           "after signal\n", "label in the main part of the exec");
+    expect("x = 'top'\ncall a\nsay x\nexit\n"
+           "a: procedure\nx = 'in a'\ncall b\nsay x\nreturn\n"
+           "b: procedure\nx = 'in b'\nsignal done\n"
+           "done: say x\nreturn\n",
+           "in b\nin a\ntop\n", "two nested PROCEDURE scopes");
+
     test_pending_expression();
     test_late_procedure();
 
