@@ -2686,6 +2686,23 @@ static const char *const bc_kw_barriers[] = {
     "TRACE", "ADDRESS",
     NULL};
 
+/* TRACE and ADDRESS are also built-in functions: with '(' directly
+ * behind the name the symbol starts a function call, the same condition
+ * bc_exp7 applies.  Only these two are exempt: "if a then(...)" needs
+ * THEN to stay a barrier in front of '('. */
+static int is_bif_call(const struct bcom_ctx *ctx, int offset)
+{
+    const struct irx_token *t = tok_at(ctx, offset);
+    const struct irx_token *next = tok_at(ctx, offset + 1);
+    if (next == NULL || next->tok_type != TOK_LPAREN ||
+        !toks_adjacent_bc(t, next))
+    {
+        return 0;
+    }
+    return strcmp(t->tok_upper, "TRACE") == 0 ||
+           strcmp(t->tok_upper, "ADDRESS") == 0;
+}
+
 static int is_kw_barrier(const struct bcom_ctx *ctx, int offset)
 {
     const struct irx_token *t = tok_at(ctx, offset);
@@ -2698,7 +2715,7 @@ static int is_kw_barrier(const struct bcom_ctx *ctx, int offset)
     {
         if (strcmp(t->tok_upper, bc_kw_barriers[i]) == 0)
         {
-            return 1;
+            return !is_bif_call(ctx, offset);
         }
     }
     return 0;

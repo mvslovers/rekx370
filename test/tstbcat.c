@@ -21,7 +21,9 @@
 /*       min2 RC24 repro (internals/diag/wp-bc-rt01-min2.rexx) now run on   */
 /*       the bytecode path with RC=0 and token-walk-identical output;  */
 /*    3. equivalence vs. token-walk across abuttal / blank / mixed     */
-/*       concatenation variants (CON-18: byte-identical behaviour).    */
+/*       concatenation variants (CON-18: byte-identical behaviour);    */
+/*    4. ADDRESS() and TRACE() behind another term are function calls  */
+/*       and stay on the bytecode path (rekx370#355).                  */
 /*                                                                    */
 /*  Cross-compile build (Linux/gcc):                                  */
 /*    LSTR="-I contrib/lstring370-0.1.0-dev/include"                  */
@@ -346,6 +348,51 @@ static void test_equivalence(struct envblock *env)
 }
 
 /* ------------------------------------------------------------------ */
+/*  ADDRESS() and TRACE() behind another term (rekx370#355).          */
+/*                                                                    */
+/*  TRACE and ADDRESS are instruction keywords and end an expression,  */
+/*  but directly followed by '(' they are function calls.  bc_exact   */
+/*  proves the exec stays on the bytecode path; the internal function */
+/*  call after it is what failed with RC24 in the token-walk.         */
+/* ------------------------------------------------------------------ */
+
+#define CALL_F "say f()\nexit\nf: return 1\n"
+
+static void test_bif_after_term(struct envblock *env)
+{
+    printf("\n[ADDRESS() / TRACE() behind another term]\n");
+
+    bc_exact(env, "address foo\nsay 'a='address()\n" CALL_F,
+             "a=FOO\n1\n", "'a='address() abuttal");
+    bc_exact(env, "address foo\nsay 'a=' address()\n" CALL_F,
+             "a= FOO\n1\n", "'a=' address() blank");
+    bc_exact(env, "trace n\nsay 'a='trace()\n" CALL_F,
+             "a=N\n1\n", "'a='trace() abuttal");
+    bc_exact(env, "trace n\nsay 'a=' trace()\n" CALL_F,
+             "a= N\n1\n", "'a=' trace() blank");
+
+    bc_exact(env, "address foo\nsay 'a',\n    address()\n" CALL_F,
+             "a FOO\n1\n", "address() after a continuation comma");
+    bc_exact(env, "trace n\nsay 'a',\n    trace()\n" CALL_F,
+             "a N\n1\n", "trace() after a continuation comma");
+
+    /* The instructions still end the expression or the clause. */
+    bc_exact(env, "if 1 then address foo\nsay address()\n", "FOO\n",
+             "THEN ADDRESS env");
+    bc_exact(env, "if 0 then nop\nelse address foo\nsay address()\n",
+             "FOO\n", "ELSE ADDRESS env");
+    bc_exact(env, "if 1 then trace o\nsay trace()\n", "O\n",
+             "THEN TRACE option");
+    bc_exact(env, "if 0 then nop\nelse trace o\nsay trace()\n", "O\n",
+             "ELSE TRACE option");
+    bc_exact(env, "say 'x',\n    ; address foo\nsay address()\n",
+             "x\nFOO\n", "ADDRESS after a continuation comma and ';'");
+    equiv(env, "e='FOO'\naddress (e)\nsay address()", "ADDRESS (expr)");
+    equiv(env, "if 1 then address ('FOO')\nsay address()",
+          "THEN ADDRESS (expr)");
+}
+
+/* ------------------------------------------------------------------ */
 /*  main                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -373,6 +420,7 @@ int main(void)
     test_codegen(env);
     test_repros(env);
     test_equivalence(env);
+    test_bif_after_term(env);
 
     irxterm(env);
 
