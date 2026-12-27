@@ -108,7 +108,7 @@ struct irx_exec_frame
     long ctrl_count; /* passes left                           */
 
     /* The conditional phrase, if any. */
-    int do_cond;      /* DO_COND_*                            */
+    int do_cond;      /* none, WHILE or UNTIL                 */
     int cond_tok_pos; /* tok_pos of the WHILE/UNTIL expression */
 
     /* Label associated with this DO (for ITERATE/LEAVE label) */
