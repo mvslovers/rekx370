@@ -379,6 +379,9 @@ All SIGNAL forms that transfer control clear the eval stack, unwind all active
 call frames (restoring isolated variable scopes created by `OP_PROC`), close
 any active PARSE frame, set SIGL, and jump to the handler label.
 
+Leaving the call frames differs from SC28-1883-0 p.62 and p.150, which keep the
+current routine active; #351 tracks it.  The token walk follows the manual.
+
 Labels must be defined somewhere in the bytecode stream via `OP_LABEL`.  The
 VM pre-scans for `OP_LABEL` at startup and builds `label_pc[sym_idx]`.
 
@@ -420,9 +423,13 @@ snapshotted into each `bc_call_frame` at `OP_CALL` time and restored at
 - `SYNTAX` — fires when an arithmetic/boolean operation fails due to a
   non-numeric or non-boolean value (`IRXBC_ERR_ARITH` → `check_syntax_trap`).
 
+**Conditions raised by a command (#342):**
+- `ERROR` / `FAILURE` — raised by `OP_COMMAND` (§3.14).  A command is not run
+  yet and returns -3: `FAILURE` if its bit is set, else `ERROR` if its bit is
+  set (SC28-1883-0 p.149), else nothing.  `RC` is set in the variables the
+  label runs with.  A trap whose label does not exist is SYNTAX 16.
+
 **Conditions prepared as infrastructure (deferred trigger, PR B):**
-- `ERROR` / `FAILURE` — `ON`/`OFF` sets the enabled bit.  Trigger deferred to
-  WP-33 (command routing: ADDRESS statement, host command execution).
 - `HALT` — `ON`/`OFF` sets the enabled bit.  Trigger deferred to MVS Attention
   Routine integration.
 - `NOTREADY` — `ON`/`OFF` sets the enabled bit.  Trigger deferred to WP-33 I/O.
@@ -432,12 +439,14 @@ On trap fire `irx_cond_raise()` populates `wkbi_last_condition`:
 - NOVALUE: `code=0`, `desc=variable_name`, `cond_name="NOVALUE"`.
 - SYNTAX: `code=SYNTAX_BAD_ARITH(41)`, `subcode=ERR41_NONNUMERIC(1)`,
   `cond_name="SYNTAX"`.
+- ERROR / FAILURE: `code=0`, `desc=` the command string, cut to the field,
+  `cond_name="ERROR"` or `"FAILURE"` (`irx_cond_command`).
 
 ### 3.12 TRACE + ADDRESS (WP-BC-08)
 
 `TRACE` and `ADDRESS` set interpreter-state fields in the work block (`wkbi_trace`,
 `wkbi_interactive`, `wkbi_address`, `wkbi_prev_address`).  Actual trace output
-and host-command routing are deferred to WP-33.
+is deferred to WP-33, host-command routing to #343.
 
 #### TRACE
 
@@ -478,7 +487,7 @@ the two slots.  Token-Walk `kw_address` bare-form is a no-op (documented TODO in
 - `ADDRESS` (bare) → `OP_ADDRESS_TOGGLE`
 - `ADDRESS TSO` / `ADDRESS 'MVS'` (constant env) → `OP_ADDRESS_SET sym_idx`
 - `ADDRESS VALUE expr` → `bc_exp0` + `OP_ADDRESS_VALUE`
-- `ADDRESS env command` (one-shot) → clause consumed, no opcode (WP-33 deferred)
+- `ADDRESS env command` (one-shot) → `bc_expr` + `OP_COMMAND env_sym`
 
 ### 3.13 NUMERIC (WP-BC-NUMERIC)
 
@@ -537,6 +546,22 @@ the control stack (`IRX_CTL_STACK_MAX`) or with the C stack short (error 11,
 > self-disable, routing to the BCD engine.  These gates are now actively
 > relevant and **must not** be removed as "redundant".
 
+### 3.14 Command clauses (#342)
+
+| Opcode | Hex | Size | Operands / Semantics |
+|--------|-----|------|----------------------|
+| `OP_COMMAND` | 0xA1 | 3 | `env_sym:u16` — pop the command string; `env_sym` is the environment of `ADDRESS env expr`, or `CMD_ENV_CURRENT` (0xFFFF) |
+
+A bare expression as a clause and `ADDRESS env expr` compile to the
+expression followed by `OP_COMMAND`.  Commands are not routed to a host
+environment yet (#343): the VM does not read `env_sym`, sets `RC` to -3
+(`CMD_RC_NOT_FOUND`) and raises the condition as described in §3.11.
+
+A clause that opens with `INTERPRET`, `OPTIONS`, `PULL`, `PUSH`, `QUEUE` or
+`UPPER` is an instruction that is not implemented yet (#263, #344), not a
+command, and `THEN`, `ELSE`, `WHEN`, `OTHERWISE` and `END` out of place are
+errors: all of these stay `IRXBC_ERR_UNSUP`.
+
 ---
 
 ## 7. Compiler Limitations (current)
@@ -546,7 +571,6 @@ The following constructs cause `IRXBC_ERR_UNSUP` from the compiler:
 - `PARSE PULL` / `PARSE LINEIN` (`OP_PULL_FROM_QUEUE` stub raises `IRXBC_ERR_UNSUP` at runtime)
 - Semicolons as clause separators within a source line
 - Variable delimiter `(varname)` in PARSE templates
-- `ADDRESS env command` one-shot form: clause consumed as no-op (WP-33 deferred)
 
 These limitations are tracked as follow-up items for WP-BC-09+.
 

@@ -408,14 +408,14 @@ static void test_address(struct envblock *env)
             "FIRST\n",
             "ADDRESS toggle: restores FIRST after SECOND");
 
-    printf("\n--- ADDRESS one-shot form (bc_only stub) ---\n");
-    /* ADDRESS env command: clause consumed, no state change (WP-33 deferred). */
+    printf("\n--- ADDRESS one-shot form ---\n");
+    /* ADDRESS env command: the current environment stays. */
     bc_only(env,
             "address 'TSO'\n"
             "address 'MVS' 'SOME COMMAND'\n"
             "say address()\n",
             "TSO\n",
-            "ADDRESS one-shot stub: address unchanged");
+            "ADDRESS one-shot: address unchanged");
 
     printf("\n--- Default ADDRESS init (fresh env) ---\n");
     /* Verify that bytecode and Token-Walk agree on the default ADDRESS.

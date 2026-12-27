@@ -64,6 +64,20 @@ struct irx_label_table
 };
 
 /* ================================================================== */
+/*  Condition traps of the token walk                                 */
+/*                                                                    */
+/*  Only ERROR and FAILURE: a command raises them (#342).  The other   */
+/*  conditions are not trapped on this path (CON-18).                 */
+/* ================================================================== */
+
+struct irx_trap_state
+{
+    unsigned char enabled; /* COND_ERROR | COND_FAILURE              */
+    int error_label;       /* tok_pos of the label, -1: not found    */
+    int failure_label;
+};
+
+/* ================================================================== */
 /*  Execution frame                                                   */
 /* ================================================================== */
 
@@ -101,12 +115,13 @@ struct irx_exec_frame
     int call_line;       /* source line of the CALL (-> SIGL)      */
 
     /* WP-17: PROCEDURE EXPOSE */
-    struct irx_vpool *saved_vpool; /* caller's vpool before PROCEDURE   */
-    Lstr *saved_args;              /* caller's call_args array           */
-    int *saved_arg_exists;         /* caller's call_arg_exists array     */
-    int saved_argc;                /* caller's call_argc                 */
-    int procedure_allowed;         /* 1 = PROCEDURE may follow next    */
-    int has_procedure;             /* 1 = PROCEDURE was executed         */
+    struct irx_vpool *saved_vpool;     /* caller's vpool before PROCEDURE   */
+    Lstr *saved_args;                  /* caller's call_args array           */
+    int *saved_arg_exists;             /* caller's call_arg_exists array     */
+    int saved_argc;                    /* caller's call_argc                 */
+    int procedure_allowed;             /* 1 = PROCEDURE may follow next    */
+    int has_procedure;                 /* 1 = PROCEDURE was executed         */
+    struct irx_trap_state saved_traps; /* caller's traps, for RETURN     */
 
     /* --- FRAME_SELECT fields ------------------------------------- */
     int select_matched; /* 1 once a WHEN branch has been taken    */
@@ -130,6 +145,9 @@ struct irx_exec_stack
      * associate a label clause with the immediately following DO. */
     char last_label[CTRL_NAME_MAX];
     int last_label_len;
+
+    /* SIGNAL ON ERROR / FAILURE settings in effect. */
+    struct irx_trap_state traps;
 
     /* EXIT/RETURN state propagated upward through kw_return. */
     int exit_requested;

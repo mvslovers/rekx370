@@ -68,6 +68,36 @@ void irx_cond_raise(struct envblock *env, int code, int subcode,
     }
 }
 
+void irx_cond_command(struct envblock *env, unsigned int cond,
+                      const unsigned char *cmd, size_t len)
+{
+    char desc[IRX_COND_DESC_LEN];
+
+    if (len >= sizeof(desc))
+    {
+        len = sizeof(desc) - 1;
+    }
+    if (len > 0)
+    {
+        memcpy(desc, cmd, len);
+    }
+    desc[len] = '\0';
+    irx_cond_raise(env, 0, 0, desc);
+
+    if (env == NULL || env->envblock_workblok_ext == NULL)
+    {
+        return;
+    }
+    struct irx_wkblk_int *wk =
+        (struct irx_wkblk_int *)env->envblock_workblok_ext;
+    struct irx_condition_info *ci = wk->wkbi_last_condition;
+    if (ci != NULL)
+    {
+        const char *name = (cond == COND_FAILURE) ? "FAILURE" : "ERROR";
+        memcpy(ci->cond_name, name, strlen(name) + 1);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /*  irx_cond_errortext - Primary-code descriptive text                */
 /*                                                                    */

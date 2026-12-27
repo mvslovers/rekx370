@@ -83,6 +83,17 @@
 /* Number of distinct REXX conditions (used to size per-env tables). */
 #define COND_COUNT 6
 
+/* The trap a command with a negative return code raises (SC28-1883-0
+ * p.149): FAILURE, or ERROR while FAILURE has no trap.  0: neither. */
+static inline unsigned int cond_for_failure(unsigned int enabled)
+{
+    if ((enabled & COND_FAILURE) != 0)
+    {
+        return COND_FAILURE;
+    }
+    return enabled & COND_ERROR;
+}
+
 /* ================================================================== */
 /*  Lstring allocator pool (WP-PERF-04)                              */
 /*                                                                    */

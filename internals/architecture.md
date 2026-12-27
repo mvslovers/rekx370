@@ -701,15 +701,15 @@ All SAA Procedures Language functions must be implemented: ABBREV, ABS, ADDRESS,
 | NOVALUE | Reference to an uninitialized variable (SIGNAL ON NOVALUE) |
 | SYNTAX | Language syntax error during execution |
 
-**SIGNAL ON:** transfers control to a label (like GOTO). Any active DO/SELECT structures are terminated.
+**SIGNAL ON:** transfers control to a label (like GOTO). Any active DO/SELECT structures of the current routine are terminated; the routine stays active (SC28-1883-0 p.62, p.150). The bytecode path still leaves all routines (#351).
 
 **CALL ON:** calls a label as a subroutine. Surrounding structures remain intact.
 
 **RC and SIGL** (SC28-1883-0 p.152-153, p.164). On the bytecode path:
 
 - A SYNTAX trap sets **RC** to the error number before control reaches
-  the label (#308). ERROR and FAILURE, which would set it to the command's
-  return code, are not trapped yet.
+  the label (#308); an ERROR or FAILURE trap sets it to the command's
+  return code (#342).
 - **SIGL** is the line of the clause executing when control moved to a
   label: the SIGNAL (also SIGNAL VALUE), the clause that raised a trapped
   condition, or the CALL / internal function call (#315). For calls it is
@@ -717,8 +717,15 @@ All SAA Procedures Language functions must be implemented: ABBREV, ABS, ADDRESS,
   `EXPOSE SIGL`. The line comes from the trace map (`irx_bc_line_at`, the
   same lookup the `+++` traceback uses).
 
-The frozen token walk (CON-18) does not trap conditions at all and sets
-SIGL on CALL only.
+**Commands.** Commands are not routed to a host environment yet (#343).
+Every command clause — a bare expression, or `ADDRESS env expression` —
+evaluates the expression, sets RC to -3 and raises FAILURE, or ERROR while
+FAILURE has no trap (#342).
+
+The frozen token walk (CON-18) traps ERROR and FAILURE only, which a command
+raises there too, and sets SIGL on CALL and on such a trap.  Its SIGNAL and
+traps end the DO and SELECT of the current routine only, so RC and SIGL go to
+the variables of that routine and RETURN goes back to the caller.
 
 The condition reporting infrastructure (wkbi_last_condition slot, error codes in include/irxcond.h) is established as part of WP-20 (see section 7.3.4). The full trap handler mechanism comes in WP-61.
 

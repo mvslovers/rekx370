@@ -26,6 +26,22 @@ The extension execs run under `TSTSPEC` together with the conformance suite
 Their expected values follow z/OS and were confirmed there by a maintainer
 run on 2026-09-30; every value matched.
 
+## Host commands are not run yet
+
+rexx370 does not pass commands to a host environment yet (#343). This applies
+to a clause that is only an expression (`'LISTCAT'`) and to
+`ADDRESS env expression` (`address mvs 'EXECIO 1 DISKW OUT (FINIS'`). Each
+such clause fails as a command that the environment does not know:
+
+- the expression is evaluated,
+- the special variable `RC` is set to -3,
+- `SIGNAL ON FAILURE` is raised; if only `SIGNAL ON ERROR` is active, that one
+  is raised,
+- without an active trap the exec goes on with the next clause.
+
+No message is issued. An exec that must not continue after a command that did
+not run tests `RC`, or sets `SIGNAL ON FAILURE`.
+
 ## Limits that differ from z/OS
 
 Not extensions, but places where rexx370 stops earlier than TSO/E REXX on

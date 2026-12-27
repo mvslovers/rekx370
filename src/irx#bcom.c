@@ -3799,13 +3799,79 @@ static void bc_trace_stmt(struct bcom_ctx *ctx)
 }
 
 /* ================================================================== */
+/*  Command clauses (#342)                                            */
+/* ================================================================== */
+
+/* Compile a command: the expression up to the end of the clause, then
+ * OP_COMMAND.  env_sym names the environment of "ADDRESS env expr",
+ * CMD_ENV_CURRENT the one in effect. */
+static void bc_command(struct bcom_ctx *ctx, int env_sym)
+{
+    bc_expr(ctx);
+    if (ctx->rc != IRXBC_OK)
+    {
+        return;
+    }
+    if (!tok_ends_clause(ctx))
+    {
+        BC_FAIL_UNSUP(ctx, BC_UNSUP_STATEMENT);
+        return;
+    }
+    emit_byte(ctx, OP_COMMAND);
+    emit_u16(ctx, env_sym);
+}
+
+/* Symbol index of the environment name in token `t` of an ADDRESS
+ * instruction, or < 0 with ctx->rc set. */
+static int bc_env_sym(struct bcom_ctx *ctx, const struct irx_token *t)
+{
+    /* For symbols, tok_upper is null-terminated, safe for add_sym.  For
+     * string literals, tok_text points into the source buffer and is not
+     * null-terminated: copy it first. */
+    char name_buf[IRXBC_STR_MAX + 1];
+
+    if (t->tok_type == TOK_SYMBOL && t->tok_upper != NULL)
+    {
+        return add_sym(ctx, t->tok_upper);
+    }
+
+    int tlen = (int)t->tok_length;
+    if (tlen > IRXBC_STR_MAX)
+    {
+        tlen = IRXBC_STR_MAX;
+    }
+    memcpy(name_buf, t->tok_text, (size_t)tlen);
+    name_buf[tlen] = '\0';
+    return add_sym(ctx, name_buf);
+}
+
+/* Words that open an instruction which is not compiled here: those not
+ * implemented yet (#263, #344) and the keywords that are an error at the
+ * start of a clause.  They are not commands (SC28-1883-0 p.27). */
+static int bc_is_not_command(const struct bcom_ctx *ctx)
+{
+    static const char *const words[] = {
+        "INTERPRET", "OPTIONS", "PULL", "PUSH", "QUEUE", "UPPER",
+        "ELSE", "END", "OTHERWISE", "THEN", "WHEN"};
+
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+    {
+        if (tok_kw(ctx, 0, words[i]))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* ================================================================== */
 /*  bc_address_stmt — ADDRESS statement compiler (WP-BC-08)           */
 /*                                                                    */
 /*  Forms:                                                            */
 /*    ADDRESS             → OP_ADDRESS_TOGGLE                         */
 /*    ADDRESS VALUE expr  → bc_exp0 + OP_ADDRESS_VALUE                */
 /*    ADDRESS env         → OP_ADDRESS_SET sym_idx:u16                */
-/*    ADDRESS env cmd     → consume clause, no-op (WP-33 stub)        */
+/*    ADDRESS env cmd     → bc_expr + OP_COMMAND env_sym:u16          */
 /* ================================================================== */
 
 static void bc_address_stmt(struct bcom_ctx *ctx)
@@ -3846,46 +3912,25 @@ static void bc_address_stmt(struct bcom_ctx *ctx)
     {
         const struct irx_token *tnext = tok_at(ctx, 1);
 
-        /* One-shot form: ADDRESS env command — consume clause, no write.
-         * TODO(WP-33): route command to host environment.  A bare ';'
-         * after the env name ends the clause, so it is the set form. */
+        /* One-shot form: ADDRESS env command, the current environment
+         * stays.  A bare ';' after the env name ends the clause, so it
+         * is the set form. */
         if (tnext != NULL && tnext->tok_type != TOK_EOC &&
             tnext->tok_type != TOK_EOF && !tok_is_semi(tnext))
         {
-            while (!tok_ends_clause(ctx))
+            int si = bc_env_sym(ctx, t);
+            if (si < 0)
             {
-                ctx->pos++;
+                return;
             }
+            ctx->pos++; /* consume env name */
+            bc_command(ctx, si);
             return;
         }
 
-        /* String form: write env-name to wkbi_address.
-         *
-         * For symbols, tok_upper is null-terminated → safe for add_sym.
-         * For string literals, tok_text is a pointer into the source
-         * buffer (not null-terminated).  Copy to a local buffer first. */
+        /* String form: write env-name to wkbi_address. */
         {
-            const char *name;
-            char name_buf[IRXBC_STR_MAX + 1];
-            int si;
-
-            if (t->tok_type == TOK_SYMBOL && t->tok_upper != NULL)
-            {
-                name = t->tok_upper;
-            }
-            else
-            {
-                int tlen = (int)t->tok_length;
-                if (tlen > IRXBC_STR_MAX)
-                {
-                    tlen = IRXBC_STR_MAX;
-                }
-                memcpy(name_buf, t->tok_text, (size_t)tlen);
-                name_buf[tlen] = '\0';
-                name = name_buf;
-            }
-
-            si = add_sym(ctx, name);
+            int si = bc_env_sym(ctx, t);
             if (si < 0)
             {
                 return;
@@ -4574,7 +4619,14 @@ static void bc_stmt(struct bcom_ctx *ctx)
         return;
     }
 
-    BC_FAIL_UNSUP(ctx, BC_UNSUP_STATEMENT);
+    if (bc_is_not_command(ctx))
+    {
+        BC_FAIL_UNSUP(ctx, BC_UNSUP_STATEMENT);
+        return;
+    }
+
+    /* Anything else is a command. */
+    bc_command(ctx, CMD_ENV_CURRENT);
 }
 
 /* ================================================================== */
