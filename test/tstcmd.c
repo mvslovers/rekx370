@@ -12,17 +12,6 @@
 
 #include "tstrun.h"
 
-/* The paths differ in what SIGNAL and a trap leave.  The token walk
- * follows SC28-1883-0 p.62 and p.150: the routine stays active.  The
- * bytecode path leaves all routines; #351 changes it, and these cases
- * then expect `walk` on both paths. */
-static void expect_routine(const char *src, const char *bytecode,
-                           const char *walk, const char *tag)
-{
-    expect_on(BYTECODE, src, bytecode, 1, tag);
-    expect_on(TOKEN_WALK, src, walk, 0, tag);
-}
-
 /* A statement the compiler leaves to the token walk. */
 static void expect_uncompiled(const char *src, const char *expected,
                               const char *tag)
@@ -93,6 +82,74 @@ static void test_evaluation(void)
               "nv 7 3\n", 1, "NOVALUE comes first, RC unchanged");
 }
 
+/* A function is called while its caller's expression is unfinished.
+ * SIGNAL in the function ends what the function has begun, not what the
+ * caller has.  Internal functions and SIGNAL ON SYNTAX work on the
+ * bytecode path only. */
+static void test_pending_expression(void)
+{
+    printf("\n--- SIGNAL while the caller's expression is pending ---\n");
+
+    expect_on(BYTECODE,
+              "signal on syntax\ncall s\nsay 'back'\nexit\n"
+              "s: x = 1/0\nsyntax: return\n",
+              "back\n", 1, "SYNTAX handler returns");
+    expect_on(BYTECODE,
+              "x = 1 + f()\nsay x\nexit\n"
+              "f: signal l\nl: return 2\n",
+              "3\n", 1, "x = 1 + f() with SIGNAL");
+    expect_on(BYTECODE,
+              "signal on syntax\nx = 1 + f()\nsay x\nexit\n"
+              "f: y = 5 + 1/0\nsyntax: return 2\n",
+              "3\n", 1, "x = 1 + f() with a trap");
+    expect_on(BYTECODE,
+              "x = 1 + g()\nsay x\nexit\n"
+              "g: return 10 + f()\n"
+              "f: signal l\nl: return 100\n",
+              "111\n", 1, "nested functions");
+    expect_on(BYTECODE,
+              "signal on failure\nsay 'a' || 'b' max(5, f())\nexit\n"
+              "f: 'cmd'\nreturn 1\nfailure: return 7\n",
+              "ab 7\n", 1, "trap inside a function argument");
+    expect_on(BYTECODE,
+              "do i = 1 to 2\n  say i f()\nend\nexit\n"
+              "f: do 3\n  signal l\nend\nl: return 'f'\n",
+              "1 f\n2 f\n", 1, "the caller's loop goes on");
+    /* n is exposed, so the exec also ends when the routine is left. */
+    expect_on(BYTECODE,
+              "n = 0\ncall s\nsay 'back' n\nexit\n"
+              "s: procedure expose n\n"
+              "again: signal on syntax\nn = n + 1\n"
+              "if n <= 300 then x = 2 + 1/0\nreturn\n"
+              "syntax: signal again\n",
+              "back 301\n", 1, "300 traps in one routine");
+    expect_on(BYTECODE,
+              "signal on syntax\ncall r\nsay 'back'\nexit\n"
+              "r: call r\nreturn\n"
+              "syntax: say rc\nreturn\n",
+              "11\nback\n", 1, "control stack full, every level returns");
+}
+
+/* After SIGNAL, PROCEDURE is no longer the first instruction of the
+ * routine: error 17. */
+static void test_late_procedure(void)
+{
+    printf("\n--- PROCEDURE after SIGNAL ---\n");
+
+    expect_error("call s\nsay 'after'\nexit\n"
+                 "s: signal t\nt: procedure\nsay 'after'\nreturn\n",
+                 0, "PROCEDURE after SIGNAL");
+    expect_error("call s\nsay 'after'\nexit\n"
+                 "s: procedure\nsignal t\nt: procedure\nsay 'after'\n"
+                 "return\n",
+                 0, "second PROCEDURE");
+    expect_on(BYTECODE,
+              "signal on syntax\ncall s\nexit\n"
+              "s: procedure\nsignal t\nt: procedure\nreturn\n"
+              "syntax: say rc\n",
+              "17\n", 1, "PROCEDURE after SIGNAL is error 17");
+}
+
 static void test_traps(void)
 {
     printf("\n--- SIGNAL ON FAILURE / ERROR ---\n");
@@ -137,25 +194,24 @@ static void test_traps(void)
            "f 3\n", "RETURN restores the caller's trap");
     printf("\n--- a trap stays in the current routine ---\n");
 
-    expect_routine("signal on failure\ncall s 'a', 'b'\nexit\n"
-                   "s: 'cmd'\nreturn\n"
-                   "failure: say arg()\n",
-                   "0\n", "2\n", "the routine's arguments");
-    expect_routine("signal on failure\nv = 'main'\ncall s\nexit\n"
-                   "s: procedure\nv = 'sub'\n"
-                   "do i = 1 to 3\n  'cmd'\nend\nreturn\n"
-                   "failure: say v rc sigl\n",
-                   "main -3 8\n", "sub -3 8\n",
-                   "from DO in PROCEDURE: the routine's variables");
-    expect_routine("signal on failure\nv = 'main'\ncall s\n"
-                   "say 'back' v rc\n'cmd2'\nsay 'no'\nexit\n"
-                   "s: procedure\nsignal on failure name inner\nv = 'sub'\n"
-                   "'cmd'\nsay 'no'\nreturn\n"
-                   "inner: say v rc sigl\nreturn\n"
-                   "failure: say 'outer' v sigl\n",
-                   "main -3 11\n",
-                   "sub -3 11\nback main RC\nouter main 5\n",
-                   "handler returns: caller's variables and trap");
+    expect("signal on failure\ncall s 'a', 'b'\nexit\n"
+           "s: 'cmd'\nreturn\n"
+           "failure: say arg()\n",
+           "2\n", "the routine's arguments");
+    expect("signal on failure\nv = 'main'\ncall s\nexit\n"
+           "s: procedure\nv = 'sub'\n"
+           "do i = 1 to 3\n  'cmd'\nend\nreturn\n"
+           "failure: say v rc sigl\n",
+           "sub -3 8\n",
+           "from DO in PROCEDURE: the routine's variables");
+    expect("signal on failure\nv = 'main'\ncall s\n"
+           "say 'back' v rc\n'cmd2'\nsay 'no'\nexit\n"
+           "s: procedure\nsignal on failure name inner\nv = 'sub'\n"
+           "'cmd'\nsay 'no'\nreturn\n"
+           "inner: say v rc sigl\nreturn\n"
+           "failure: say 'outer' v sigl\n",
+           "sub -3 11\nback main RC\nouter main 5\n",
+           "handler returns: caller's variables and trap");
     expect_on(BYTECODE,
               "signal on failure\nx = f()\nsay 'no'\nexit\n"
               "f: 'cmd'\nreturn 1\n"
@@ -164,23 +220,45 @@ static void test_traps(void)
 
     printf("\n--- SIGNAL label stays in the routine the same way ---\n");
 
-    expect_routine("call s\nsay 'back'\nexit\n"
-                   "s: signal l\nl: return\n",
-                   "", "back\n", "SIGNAL label, then RETURN");
-    expect_routine("call s\nsay 'back'\nexit\n"
-                   "s: procedure\nv = 5\nsignal l\n"
-                   "l: say v\nexit\n",
-                   "V\n", "5\n", "SIGNAL label from PROCEDURE");
-    expect_routine("call s\nsay 'back'\nexit\n"
-                   "s: procedure\nv = 5\nsignal value 'L'\n"
-                   "l: say v\nexit\n",
-                   "V\n", "5\n", "SIGNAL VALUE from PROCEDURE");
-    expect_routine("do i = 1 to 2\n  call s\n  say i\nend\nexit\n"
-                   "s: do\n  signal l\nend\nl: return\n",
-                   "", "1\n2\n", "SIGNAL keeps the caller's DO");
-    expect_routine("if 1 then call s\nsay 'back'\nexit\n"
-                   "s: do\n  signal l\nend\nl: return\n",
-                   "", "back\n", "SIGNAL in a routine called from IF");
+    expect("call s\nsay 'back'\nexit\n"
+           "s: signal l\nl: return\n",
+           "back\n", "SIGNAL label, then RETURN");
+    expect("call s\nsay 'back'\nexit\n"
+           "s: procedure\nv = 5\nsignal l\n"
+           "l: say v\nexit\n",
+           "5\n", "SIGNAL label from PROCEDURE");
+    expect("call s\nsay 'back'\nexit\n"
+           "s: procedure\nv = 5\nsignal value 'L'\n"
+           "l: say v\nexit\n",
+           "5\n", "SIGNAL VALUE from PROCEDURE");
+    expect("do i = 1 to 2\n  call s\n  say i\nend\nexit\n"
+           "s: do\n  signal l\nend\nl: return\n",
+           "1\n2\n", "SIGNAL keeps the caller's DO");
+    expect("if 1 then call s\nsay 'back'\nexit\n"
+           "s: do\n  signal l\nend\nl: return\n",
+           "back\n", "SIGNAL in a routine called from IF");
+    expect("v = 'main'\ncall s\nsay 'back' v\nexit\n"
+           "s: procedure\nv = 'sub'\nsignal l\nl: say v\nreturn\n",
+           "sub\nback main\n", "SIGNAL in PROCEDURE, then RETURN");
+    expect("call s\nsay 'back'\nexit\n"
+           "s: do 1\n  signal l\nend\nl: return\n",
+           "back\n", "SIGNAL out of DO in a routine");
+    expect("signal on failure\ncall s 1\ncall s 2\nsay 'back'\nexit\n"
+           "s: 'cmd'\nsay 'no'\nreturn\n"
+           "failure: say 'f' arg(1)\nreturn\n",
+           "f 1\nf 2\nback\n", "trap applies again after RETURN");
+
+    expect("call s\nsay 'no'\ndone: say 'after signal'\nexit\n"
+           "s: signal done\nreturn\n",
+           "after signal\n", "label in the main part of the exec");
+    expect("x = 'top'\ncall a\nsay x\nexit\n"
+           "a: procedure\nx = 'in a'\ncall b\nsay x\nreturn\n"
+           "b: procedure\nx = 'in b'\nsignal done\n"
+           "done: say x\nreturn\n",
+           "in b\nin a\ntop\n", "two nested PROCEDURE scopes");
+
+    test_pending_expression();
+    test_late_procedure();
 
     printf("\n--- trap without its label ---\n");
 

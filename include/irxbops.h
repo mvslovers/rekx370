@@ -286,8 +286,10 @@
 /*  OP_SIGNAL_ON:    enable condition trap with given handler label.    */
 /*  OP_SIGNAL_OFF:   disable condition trap.                           */
 /*                                                                    */
-/*  Both SIGNAL opcodes clear the eval stack, unwind all call frames,  */
-/*  and set SIGL.  They are equivalent to a non-local goto.            */
+/*  Both SIGNAL opcodes set SIGL and end the DO/SELECT structures of  */
+/*  the current routine.  The routine stays active: no call frame is   */
+/*  unwound, and the eval stack goes back to the height it had when    */
+/*  the routine was entered.                                          */
 /*                                                                    */
 /*  OP_SIGNAL_ON / OP_SIGNAL_OFF: compiled but VM handling deferred   */
 /*  to WP-BC-07 PR B (condition-trap mechanics).                      */

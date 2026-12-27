@@ -65,6 +65,8 @@ struct bc_do_frame
 /*                                                                    */
 /*  One frame per active CALL.  Args are copied from the eval stack   */
 /*  at call time and freed when the frame is popped by RETURN.        */
+/*  SIGNAL and a trapped condition leave the frames as they are: the  */
+/*  routine stays active (SC28-1883-0 p.62, p.150).                  */
 /* ================================================================== */
 
 /* Active internal calls.  The frames start at IRXBC_CALL_INIT and
@@ -89,6 +91,12 @@ struct bc_call_frame
     int cond_lsi_save[COND_COUNT];
     /* The caller's base into the DO-count counters (#320). */
     int do_base_save;
+    /* Height of the eval stack at entry: what lies below belongs to the
+     * caller's unfinished expression (#351). */
+    int sp_entry;
+    /* 1 once PROCEDURE can no longer be the routine's first
+     * instruction: after PROCEDURE itself, SIGNAL or a trap. */
+    int no_procedure;
 };
 
 /* ================================================================== */
@@ -1226,6 +1234,21 @@ static int vm_set_rc(struct irx_vpool *pool, int32_t rc)
     val.maxlen = val.len;
     val.type = LSTRING_TY;
     return vpool_set_buf(pool, "RC", 2, &val, 0, 0);
+}
+
+/* SIGNAL, and a trapped condition, end what the current routine has
+ * begun and stay in it (#351): the eval stack goes back to the height
+ * it had when the routine was entered.  Returns that height, 0 outside
+ * a routine. */
+static int vm_signal_in_routine(struct bc_call_frame *frames, int call_sp)
+{
+    if (call_sp == 0)
+    {
+        return 0;
+    }
+    struct bc_call_frame *cf = &frames[call_sp - 1];
+    cf->no_procedure = 1;
+    return cf->sp_entry;
 }
 
 /* ================================================================== */
@@ -2821,6 +2844,7 @@ int irx_bc_execute(struct envblock *envblock,
                             cf->arg_exists[ci] = 1;
                         }
                         sp -= nargs;
+                        cf->sp_entry = sp;
                         call_sp++;
                         proxy_parser->call_args = cf->args;
                         proxy_parser->call_arg_exists = cf->arg_exists;
@@ -2984,6 +3008,7 @@ int irx_bc_execute(struct envblock *envblock,
                             cf->arg_exists[ci] = 1;
                         }
                         sp -= nargs;
+                        cf->sp_entry = sp;
                         call_sp++;
                         proxy_parser->call_args = cf->args;
                         proxy_parser->call_arg_exists = cf->arg_exists;
@@ -3243,7 +3268,6 @@ int irx_bc_execute(struct envblock *envblock,
                 {
                     int lsi = read_u16(pc);
                     int target;
-                    int fi, ci;
                     struct irx_wkblk_int *wk;
 
                     pc += 2;
@@ -3266,30 +3290,7 @@ int irx_bc_execute(struct envblock *envblock,
                         pframe.active = 0;
                     }
 
-                    /* Unwind call frames innermost-first */
-                    for (fi = call_sp - 1; fi >= 0; fi--)
-                    {
-                        struct bc_call_frame *cf = &call_frames[fi];
-                        for (ci = 0; ci < IRX_MAX_ARGS; ci++)
-                        {
-                            Lfree(alloc, &cf->args[ci]);
-                        }
-                        if (cf->has_isolated_scope && cf->prev_vpool != NULL)
-                        {
-                            vpool_destroy(vpool);
-                            vpool = cf->prev_vpool;
-                            proxy_parser->vpool = vpool;
-                            vcache_flush(var_cache, n_syms);
-                        }
-                    }
-                    call_sp = 0;
-                    do_base = 0;
-                    proxy_parser->call_args = top_args;
-                    proxy_parser->call_arg_exists = top_arg_exists;
-                    proxy_parser->call_argc = top_argc;
-
-                    /* Clear eval stack */
-                    sp = 0;
+                    sp = vm_signal_in_routine(call_frames, call_sp);
 
                     /* SIGL: the line of the SIGNAL (p.63, #315). */
                     wk = (struct irx_wkblk_int *)envblock->envblock_workblok_ext;
@@ -3307,7 +3308,7 @@ int irx_bc_execute(struct envblock *envblock,
                 {
                     int lsi = -1;
                     int target;
-                    int fi, ci, k;
+                    int k;
                     struct irx_wkblk_int *wk;
                     char name_upper[IRXBC_STR_MAX + 1];
                     int nlen;
@@ -3365,30 +3366,7 @@ int irx_bc_execute(struct envblock *envblock,
                         pframe.active = 0;
                     }
 
-                    /* Unwind call frames innermost-first */
-                    for (fi = call_sp - 1; fi >= 0; fi--)
-                    {
-                        struct bc_call_frame *cf = &call_frames[fi];
-                        for (ci = 0; ci < IRX_MAX_ARGS; ci++)
-                        {
-                            Lfree(alloc, &cf->args[ci]);
-                        }
-                        if (cf->has_isolated_scope && cf->prev_vpool != NULL)
-                        {
-                            vpool_destroy(vpool);
-                            vpool = cf->prev_vpool;
-                            proxy_parser->vpool = vpool;
-                            vcache_flush(var_cache, n_syms);
-                        }
-                    }
-                    call_sp = 0;
-                    do_base = 0;
-                    proxy_parser->call_args = top_args;
-                    proxy_parser->call_arg_exists = top_arg_exists;
-                    proxy_parser->call_argc = top_argc;
-
-                    /* Clear eval stack */
-                    sp = 0;
+                    sp = vm_signal_in_routine(call_frames, call_sp);
 
                     /* SIGL: the line of the SIGNAL (p.63, #315). */
                     wk = (struct irx_wkblk_int *)envblock->envblock_workblok_ext;
@@ -4138,6 +4116,15 @@ int irx_bc_execute(struct envblock *envblock,
                         goto done;
                     }
                     cf = &call_frames[call_sp - 1];
+                    /* A second PROCEDURE, or one after SIGNAL, is error
+                     * 17.  A second scope would lose the caller's. */
+                    if (cf->no_procedure)
+                    {
+                        irx_cond_raise(envblock, SYNTAX_UNEXP_PROC, 0,
+                                       "unexpected PROCEDURE");
+                        vm_rc = IRXBC_ERR_ARITH;
+                        goto check_syntax_trap;
+                    }
                     new_vpool = vpool_create(alloc, vpool);
                     if (new_vpool == NULL)
                     {
@@ -4146,6 +4133,7 @@ int irx_bc_execute(struct envblock *envblock,
                     }
                     cf->prev_vpool = vpool;
                     cf->has_isolated_scope = 1;
+                    cf->no_procedure = 1;
                     vpool = new_vpool;
                     proxy_parser->vpool = vpool;
                     vcache_flush(var_cache, n_syms);
@@ -4325,7 +4313,6 @@ int irx_bc_execute(struct envblock *envblock,
 
         trap_jump:
         {
-            int fi_t, ci_t;
             struct irx_wkblk_int *wk_t;
             const char *fn;
             size_t fnl;
@@ -4336,28 +4323,7 @@ int irx_bc_execute(struct envblock *envblock,
                 Lzeroinit(&pframe.source);
                 pframe.active = 0;
             }
-            for (fi_t = call_sp - 1; fi_t >= 0; fi_t--)
-            {
-                struct bc_call_frame *cf_t = &call_frames[fi_t];
-                for (ci_t = 0; ci_t < IRX_MAX_ARGS; ci_t++)
-                {
-                    Lfree(alloc, &cf_t->args[ci_t]);
-                }
-                if (cf_t->has_isolated_scope &&
-                    cf_t->prev_vpool != NULL)
-                {
-                    vpool_destroy(vpool);
-                    vpool = cf_t->prev_vpool;
-                    proxy_parser->vpool = vpool;
-                    vcache_flush(var_cache, n_syms);
-                }
-            }
-            call_sp = 0;
-            do_base = 0;
-            proxy_parser->call_args = top_args;
-            proxy_parser->call_arg_exists = top_arg_exists;
-            proxy_parser->call_argc = top_argc;
-            sp = 0;
+            sp = vm_signal_in_routine(call_frames, call_sp);
 
             wk_t = (struct irx_wkblk_int *)envblock->envblock_workblok_ext;
             if (wk_t != NULL)
@@ -4410,8 +4376,7 @@ int irx_bc_execute(struct envblock *envblock,
                 /* RC is set before control reaches the label
                  * (SC28-1883-0 p.153): the error number for SYNTAX
                  * (#308), the return code of the command for ERROR and
-                 * FAILURE (#342).  Set after the frames are unwound, in
-                 * the pool the label runs in. */
+                 * FAILURE (#342).  Set in the pool the label runs in. */
                 if (fired_cond == COND_SYNTAX &&
                     wk_t->wkbi_last_condition != NULL &&
                     wk_t->wkbi_last_condition->valid &&
