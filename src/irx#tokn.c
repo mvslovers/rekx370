@@ -1020,3 +1020,126 @@ void irx_tokn_free(struct envblock *envblock,
     irxstor(RXSMFRE, (int)(count * sizeof(struct irx_token)),
             &p, envblock);
 }
+
+/* ------------------------------------------------------------------ */
+/*  Sub-keywords and block structure                                  */
+/* ------------------------------------------------------------------ */
+
+static int is_word(const struct irx_token *t, const char *word)
+{
+    return t->tok_type == TOK_SYMBOL && t->tok_upper != NULL &&
+           strcmp(t->tok_upper, word) == 0;
+}
+
+int irx_tokn_stop_word(const struct irx_token *t, int stop_set)
+{
+    if (t == NULL)
+    {
+        return 0;
+    }
+    switch (stop_set)
+    {
+        case IRX_STOP_DO:
+            return is_word(t, "TO") || is_word(t, "BY") || is_word(t, "FOR") ||
+                   is_word(t, "WHILE") || is_word(t, "UNTIL");
+        case IRX_STOP_THEN:
+            return is_word(t, "THEN");
+        default:
+            return 0;
+    }
+}
+
+/* '=' but not '==' behind tokens[pos]: the symbol is a variable. */
+static int is_assigned(const struct irx_token *tokens, int count, int pos)
+{
+    if (pos + 1 >= count || tokens[pos + 1].tok_type != TOK_COMPARISON ||
+        tokens[pos + 1].tok_text[0] != '=')
+    {
+        return 0;
+    }
+    return pos + 2 >= count || tokens[pos + 2].tok_type != TOK_COMPARISON ||
+           tokens[pos + 2].tok_text[0] != '=';
+}
+
+static int ends_clause(const struct irx_token *t)
+{
+    return t->tok_type == TOK_EOC || t->tok_type == TOK_SEMICOLON;
+}
+
+/* A clause starts behind a clause end (';', ':' of a label, line end),
+ * behind the THEN of an IF or WHEN, and behind ELSE and OTHERWISE.  On
+ * the same line, ELSE and OTHERWISE are recognized only behind an
+ * instruction that takes no expression. */
+int irx_tokn_find_end(const struct irx_token *tokens, int count, int from)
+{
+    int depth = 0;
+    int in_cond = 0; /* between IF or WHEN and its THEN */
+    int no_expr = 0; /* in NOP, ITERATE, LEAVE or SIGNAL */
+    int at_start = 1;
+
+    if (from > 0)
+    {
+        const struct irx_token *prev = &tokens[from - 1];
+        at_start = ends_clause(prev) || is_word(prev, "THEN") ||
+                   is_word(prev, "ELSE") || is_word(prev, "OTHERWISE");
+    }
+
+    for (int pos = from; pos < count; pos++)
+    {
+        const struct irx_token *t = &tokens[pos];
+        int starts = at_start;
+
+        if (t->tok_type == TOK_EOF)
+        {
+            break;
+        }
+        at_start = ends_clause(t);
+        if (at_start)
+        {
+            no_expr = 0;
+            continue;
+        }
+        if (in_cond && is_word(t, "THEN"))
+        {
+            in_cond = 0;
+            at_start = 1;
+            continue;
+        }
+        if (!starts && !no_expr)
+        {
+            continue;
+        }
+        if (is_word(t, "ELSE") || is_word(t, "OTHERWISE"))
+        {
+            at_start = 1;
+            no_expr = 0;
+            continue;
+        }
+        if (!starts || is_assigned(tokens, count, pos))
+        {
+            continue;
+        }
+        if (is_word(t, "DO") || is_word(t, "SELECT"))
+        {
+            depth++;
+        }
+        else if (is_word(t, "END"))
+        {
+            if (depth == 0)
+            {
+                return pos;
+            }
+            depth--;
+        }
+        else if (is_word(t, "IF") || is_word(t, "WHEN"))
+        {
+            in_cond = 1;
+        }
+        else if (is_word(t, "NOP") || is_word(t, "ITERATE") ||
+                 is_word(t, "LEAVE") || is_word(t, "SIGNAL"))
+        {
+            no_expr = 1;
+        }
+    }
+    return -1;
+}

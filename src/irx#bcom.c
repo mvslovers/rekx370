@@ -152,6 +152,9 @@ struct bcom_ctx
 
     /* Nested expression levels now open (#294). */
     int expr_depth;
+
+    /* IRX_STOP_*: the sub-keywords of the instruction being compiled. */
+    int stop_set;
 };
 
 /* ================================================================== */
@@ -209,6 +212,7 @@ enum bc_unsup_reason
     BC_UNSUP_NUMERIC_FORM,         /* unsupported NUMERIC sub-keyword   */
     BC_UNSUP_EXPR_DEPTH,           /* expression nested too deep (#294) */
     BC_UNSUP_CTL_DEPTH,            /* block too deep, no END to skip to */
+    BC_UNSUP_NO_END,               /* DO or SELECT without END          */
     BC_UNSUP_COUNT                 /* sentinel — table size; keep last  */
 };
 
@@ -406,6 +410,25 @@ static int tok_kw(const struct bcom_ctx *ctx, int offset, const char *kw)
         return 0;
     }
     return strcmp(t->tok_upper, kw) == 0;
+}
+
+/* True if the clause at the current position is an assignment
+ * (SYMBOL '=' ... but not SYMBOL '==').  An assignment
+ * takes precedence over every instruction keyword. */
+static int tok_next_is_assign(const struct bcom_ctx *ctx)
+{
+    const struct irx_token *t1 = tok_at(ctx, 1);
+    return t1 != NULL && t1->tok_type == TOK_COMPARISON &&
+           t1->tok_length > 0 && t1->tok_text[0] == '=' &&
+           !(tok_type_at(ctx, 2, TOK_COMPARISON) && tok_ch(ctx, 2) == '=');
+}
+
+/* True if the clause starting here begins with the keyword kw and is
+ * not an assignment to a variable of that name -- the token-walk
+ * tok_is_kw (src/irx#pars.c). */
+static int tok_is_instr(const struct bcom_ctx *ctx, const char *kw)
+{
+    return tok_kw(ctx, 0, kw) && !tok_next_is_assign(ctx);
 }
 
 /* True if t is an explicit ';' clause separator.
@@ -2675,60 +2698,17 @@ static void bc_exp4(struct bcom_ctx *ctx)
     }
 }
 
-/* Instruction-level keywords that partition the grammar and must not
- * be consumed as values in blank-concatenation context. */
-static const char *const bc_kw_barriers[] = {
-    "THEN", "ELSE", "END", "WHEN", "OTHERWISE",
-    "TO", "BY", "FOR", "WHILE", "UNTIL", "FOREVER",
-    "IF", "DO", "SAY", "SELECT", "EXIT",
-    "ITERATE", "LEAVE", "NOP",
-    "CALL", "RETURN", "PROCEDURE", "PARSE", "DROP", "SIGNAL",
-    "TRACE", "ADDRESS",
-    NULL};
-
-/* TRACE and ADDRESS are also built-in functions: with '(' directly
- * behind the name the symbol starts a function call, the same condition
- * bc_exp7 applies.  Only these two are exempt: "if a then(...)" needs
- * THEN to stay a barrier in front of '('. */
-static int is_bif_call(const struct bcom_ctx *ctx, int offset)
+/* True if the token ends the expression here: a sub-keyword of the
+ * instruction being compiled. */
+static int is_stop_word(const struct bcom_ctx *ctx, int offset)
 {
-    const struct irx_token *t = tok_at(ctx, offset);
-    const struct irx_token *next = tok_at(ctx, offset + 1);
-    if (next == NULL || next->tok_type != TOK_LPAREN ||
-        !toks_adjacent_bc(t, next))
-    {
-        return 0;
-    }
-    return strcmp(t->tok_upper, "TRACE") == 0 ||
-           strcmp(t->tok_upper, "ADDRESS") == 0;
-}
-
-static int is_kw_barrier(const struct bcom_ctx *ctx, int offset)
-{
-    const struct irx_token *t = tok_at(ctx, offset);
-    int i;
-    if (t == NULL || t->tok_type != TOK_SYMBOL || t->tok_upper == NULL)
-    {
-        return 0;
-    }
-    for (i = 0; bc_kw_barriers[i] != NULL; i++)
-    {
-        if (strcmp(t->tok_upper, bc_kw_barriers[i]) == 0)
-        {
-            return !is_bif_call(ctx, offset);
-        }
-    }
-    return 0;
+    return irx_tokn_stop_word(tok_at(ctx, offset), ctx->stop_set);
 }
 
 static int is_value_starter(const struct bcom_ctx *ctx, int offset)
 {
     const struct irx_token *t = tok_at(ctx, offset);
-    if (t == NULL)
-    {
-        return 0;
-    }
-    if (t->tok_type == TOK_SYMBOL && is_kw_barrier(ctx, offset))
+    if (t == NULL || is_stop_word(ctx, offset))
     {
         return 0;
     }
@@ -3014,7 +2994,7 @@ static void bc_exp0(struct bcom_ctx *ctx)
  * continuation-comma (a physical-line join, SC28-1883-0 §3.2) into a
  * blank concatenation with the following sub-expression — mirroring the
  * token-walk irx_pars_eval_expr (src/irx#pars.c).  A continuation-comma
- * immediately before a clause end or an instruction keyword is a bare
+ * immediately before a clause end or a sub-keyword is a bare
  * line join with nothing to concatenate: it is consumed and the fold
  * stops (matching the token-walk break conditions).
  *
@@ -3034,7 +3014,7 @@ static void bc_expr(struct bcom_ctx *ctx)
     while (tok_is_cont_comma(ctx, 0))
     {
         ctx->pos++; /* consume the continuation comma */
-        if (tok_ends_clause(ctx) || is_kw_barrier(ctx, 0))
+        if (tok_ends_clause(ctx) || is_stop_word(ctx, 0))
         {
             break;
         }
@@ -3073,6 +3053,14 @@ static void C_say_bc(struct bcom_ctx *ctx)
 /*  IF/THEN/ELSE                                                      */
 /* ================================================================== */
 
+/* The expression of IF and WHEN: THEN ends it. */
+static void bc_condition(struct bcom_ctx *ctx)
+{
+    ctx->stop_set = IRX_STOP_THEN;
+    bc_expr(ctx);
+    ctx->stop_set = IRX_STOP_NONE;
+}
+
 static void C_if_bc(struct bcom_ctx *ctx)
 {
     int jf_patch;
@@ -3080,7 +3068,7 @@ static void C_if_bc(struct bcom_ctx *ctx)
 
     ctx->pos++; /* consume IF */
 
-    bc_expr(ctx);
+    bc_condition(ctx);
     if (ctx->rc != IRXBC_OK)
     {
         return;
@@ -3107,7 +3095,7 @@ static void C_if_bc(struct bcom_ctx *ctx)
     }
     consume_eoc(ctx);
 
-    if (tok_kw(ctx, 0, "ELSE"))
+    if (tok_is_instr(ctx, "ELSE"))
     {
         jmp_patch = emit_jmp_op(ctx, OP_JMP);
         if (jmp_patch < 0)
@@ -3161,13 +3149,13 @@ static void C_select_bc(struct bcom_ctx *ctx)
         }
         skip_eoc(ctx);
 
-        if (tok_kw(ctx, 0, "WHEN"))
+        if (tok_is_instr(ctx, "WHEN"))
         {
             int jmp;
             bc_mark_clause(ctx, ctx->loop_depth);
             ctx->pos++; /* consume WHEN */
 
-            bc_expr(ctx);
+            bc_condition(ctx);
             if (ctx->rc != IRXBC_OK)
             {
                 break;
@@ -3203,14 +3191,14 @@ static void C_select_bc(struct bcom_ctx *ctx)
 
             patch_jmp_to_here(ctx, jf_patch);
         }
-        else if (tok_kw(ctx, 0, "OTHERWISE"))
+        else if (tok_is_instr(ctx, "OTHERWISE"))
         {
             ctx->pos++; /* consume OTHERWISE */
             consume_eoc(ctx);
             bc_stmts_until(ctx, "END", NULL, NULL);
             break;
         }
-        else if (tok_kw(ctx, 0, "END"))
+        else if (tok_is_instr(ctx, "END"))
         {
             break;
         }
@@ -3227,13 +3215,16 @@ static void C_select_bc(struct bcom_ctx *ctx)
         return;
     }
 
-    if (tok_kw(ctx, 0, "END"))
+    if (!tok_is_instr(ctx, "END"))
+    {
+        BC_FAIL_UNSUP(ctx, BC_UNSUP_NO_END);
+        loop_pop(ctx);
+        return;
+    }
+    ctx->pos++;
+    if (tok_type_at(ctx, 0, TOK_SYMBOL) && !tok_ends_clause(ctx))
     {
         ctx->pos++;
-        if (tok_type_at(ctx, 0, TOK_SYMBOL) && !tok_ends_clause(ctx))
-        {
-            ctx->pos++;
-        }
     }
 
     loop_patch_leaves(ctx, sf);
@@ -3303,6 +3294,9 @@ static void C_do_bc(struct bcom_ctx *ctx)
     ctx->pos++; /* consume DO */
 
     /* ---- Parse DO header ------------------------------------------ */
+
+    /* Holds up to the loop body. */
+    ctx->stop_set = IRX_STOP_DO;
 
     if (tok_kw(ctx, 0, "FOREVER"))
     {
@@ -3510,6 +3504,7 @@ static void C_do_bc(struct bcom_ctx *ctx)
     }
 
     /* ---- Compile loop body ---------------------------------------- */
+    ctx->stop_set = IRX_STOP_NONE;
     bc_stmts_until(ctx, "END", NULL, NULL);
     if (ctx->rc != IRXBC_OK)
     {
@@ -3566,7 +3561,9 @@ static void C_do_bc(struct bcom_ctx *ctx)
         {
             int saved_pos = ctx->pos;
             ctx->pos = until_cond_tok;
+            ctx->stop_set = IRX_STOP_DO;
             bc_exp0(ctx);
+            ctx->stop_set = IRX_STOP_NONE;
             if (ctx->rc != IRXBC_OK)
             {
                 loop_pop(ctx);
@@ -3607,14 +3604,17 @@ static void C_do_bc(struct bcom_ctx *ctx)
     loop_patch_leaves(ctx, lf);
     loop_pop(ctx);
 
-    /* Consume END keyword (and optional loop-var name after END) */
-    if (tok_kw(ctx, 0, "END"))
+    /* Consume END keyword (and optional loop-var name after END).  The
+     * token walk reports a block without one. */
+    if (!tok_is_instr(ctx, "END"))
+    {
+        BC_FAIL_UNSUP(ctx, BC_UNSUP_NO_END);
+        return;
+    }
+    ctx->pos++;
+    if (tok_type_at(ctx, 0, TOK_SYMBOL) && !tok_ends_clause(ctx))
     {
         ctx->pos++;
-        if (tok_type_at(ctx, 0, TOK_SYMBOL) && !tok_ends_clause(ctx))
-        {
-            ctx->pos++;
-        }
     }
 }
 
@@ -4073,19 +4073,6 @@ static void bc_address_stmt(struct bcom_ctx *ctx)
     BC_FAIL_UNSUP(ctx, BC_UNSUP_ADDRESS_FORM);
 }
 
-/* True if the clause at the current position is an assignment
- * (SYMBOL '=' ... but not SYMBOL '==').  A keyword instruction whose
- * name is also a valid variable (NUMERIC, etc.) must yield to an
- * assignment when the next token is a bare '=' — mirrors the
- * token-walk tok_is_kw (src/irx#pars.c). */
-static int tok_next_is_assign(const struct bcom_ctx *ctx)
-{
-    const struct irx_token *t1 = tok_at(ctx, 1);
-    return t1 != NULL && t1->tok_type == TOK_COMPARISON &&
-           t1->tok_length > 0 && t1->tok_text[0] == '=' &&
-           !(tok_type_at(ctx, 2, TOK_COMPARISON) && tok_ch(ctx, 2) == '=');
-}
-
 /* ================================================================== */
 /*  bc_numeric_stmt — NUMERIC statement compiler (WP-BC-NUMERIC)      */
 /*                                                                    */
@@ -4345,15 +4332,15 @@ static void bc_stmts_until(struct bcom_ctx *ctx, const char *stop1,
             return;
         }
 
-        if (stop1 != NULL && tok_kw(ctx, 0, stop1))
+        if (stop1 != NULL && tok_is_instr(ctx, stop1))
         {
             return;
         }
-        if (stop2 != NULL && tok_kw(ctx, 0, stop2))
+        if (stop2 != NULL && tok_is_instr(ctx, stop2))
         {
             return;
         }
-        if (stop3 != NULL && tok_kw(ctx, 0, stop3))
+        if (stop3 != NULL && tok_is_instr(ctx, stop3))
         {
             return;
         }
@@ -4372,41 +4359,17 @@ static void bc_stmts_until(struct bcom_ctx *ctx, const char *stop1,
 /* ================================================================== */
 
 /* Skip from the start of a statement to the END that closes the
- * innermost block enclosing it, without consuming that END.  DO, SELECT
- * and END are keywords only at the start of a clause -- after a clause
- * end, a label's ':', THEN, ELSE or OTHERWISE -- and not when an '='
- * makes them an assignment.  Returns 0 when no such END exists. */
+ * innermost block enclosing it, without consuming that END.  Returns 0
+ * when no such END exists. */
 static int bc_skip_to_end(struct bcom_ctx *ctx)
 {
-    int balance = 0;
-    int at_start = 1;
-    for (;;)
+    int end = irx_tokn_find_end(ctx->tokens, ctx->tok_count, ctx->pos);
+    if (end < 0)
     {
-        const struct irx_token *t = tok_at(ctx, 0);
-        if (t == NULL || t->tok_type == TOK_EOF)
-        {
-            return 0;
-        }
-        if (at_start && t->tok_type == TOK_SYMBOL && !tok_next_is_assign(ctx))
-        {
-            if (tok_kw(ctx, 0, "END"))
-            {
-                if (balance == 0)
-                {
-                    return 1; /* the enclosing END -- left to its owner */
-                }
-                balance--;
-            }
-            else if (tok_kw(ctx, 0, "DO") || tok_kw(ctx, 0, "SELECT"))
-            {
-                balance++;
-            }
-        }
-        at_start = t->tok_type == TOK_EOC || t->tok_type == TOK_SEMICOLON ||
-                   tok_kw(ctx, 0, "THEN") || tok_kw(ctx, 0, "ELSE") ||
-                   tok_kw(ctx, 0, "OTHERWISE");
-        ctx->pos++;
+        return 0;
     }
+    ctx->pos = end; /* the enclosing END -- left to its owner */
+    return 1;
 }
 
 /* Called for a statement that opens a block (IF, DO, SELECT): it takes
@@ -4454,6 +4417,65 @@ static void bc_stmt(struct bcom_ctx *ctx)
     emit_byte(ctx, OP_NEWCLAUSE);
     if (ctx->rc != IRXBC_OK)
     {
+        return;
+    }
+
+    /* Assignment: symbol = expr (simple or compound LHS) */
+    if (t0->tok_type == TOK_SYMBOL && !(t0->tok_flags & TOKF_CONSTANT) &&
+        t1 != NULL && t1->tok_type == TOK_COMPARISON &&
+        t1->tok_length > 0 && t1->tok_text[0] == '=' &&
+        !(tok_type_at(ctx, 2, TOK_COMPARISON) && tok_ch(ctx, 2) == '='))
+    {
+        if (t0->tok_flags & TOKF_COMPOUND)
+        {
+            const char *txt =
+                (t0->tok_upper != NULL) ? t0->tok_upper : t0->tok_text;
+            int tlen = (int)t0->tok_length;
+            int dot_pos;
+            int stem_si;
+            int tail_count;
+
+            for (dot_pos = 0; dot_pos < tlen; dot_pos++)
+            {
+                if (txt[dot_pos] == '.')
+                {
+                    break;
+                }
+            }
+            /* Push tails BEFORE consuming '=' so positions are correct. */
+            tail_count =
+                bc_compound_tails(ctx, txt, tlen, dot_pos, &stem_si);
+            if (tail_count < 0 || ctx->rc != IRXBC_OK)
+            {
+                return;
+            }
+            ctx->pos += 2; /* consume compound-symbol + '=' */
+            bc_expr(ctx);
+            if (ctx->rc != IRXBC_OK)
+            {
+                return;
+            }
+            emit_byte(ctx, OP_STORE_STEM);
+            emit_u16(ctx, stem_si);
+            emit_byte(ctx, (unsigned char)tail_count);
+        }
+        else
+        {
+            const char *name =
+                (t0->tok_upper != NULL) ? t0->tok_upper : t0->tok_text;
+            int si = add_sym(ctx, name);
+            if (si < 0)
+            {
+                return;
+            }
+            ctx->pos += 2;
+            bc_expr(ctx);
+            if (ctx->rc != IRXBC_OK)
+            {
+                return;
+            }
+            emit_store(ctx, si);
+        }
         return;
     }
 
@@ -4607,9 +4629,7 @@ static void bc_stmt(struct bcom_ctx *ctx)
         return;
     }
 
-    /* NUMERIC is a keyword instruction only when not a bare assignment
-     * (`numeric = 5` assigns to a variable named NUMERIC). */
-    if (tok_kw(ctx, 0, "NUMERIC") && !tok_next_is_assign(ctx))
+    if (tok_kw(ctx, 0, "NUMERIC"))
     {
         bc_numeric_stmt(ctx);
         return;
@@ -4688,66 +4708,6 @@ static void bc_stmt(struct bcom_ctx *ctx)
         return;
     }
 
-    /* Assignment: symbol = expr (simple or compound LHS) */
-    if (t0->tok_type == TOK_SYMBOL && !(t0->tok_flags & TOKF_CONSTANT) &&
-        t1 != NULL && t1->tok_type == TOK_COMPARISON &&
-        t1->tok_length > 0 && t1->tok_text[0] == '=' &&
-        !(tok_type_at(ctx, 2, TOK_COMPARISON) && tok_ch(ctx, 2) == '='))
-    {
-        if (t0->tok_flags & TOKF_COMPOUND)
-        {
-            const char *txt =
-                (t0->tok_upper != NULL) ? t0->tok_upper : t0->tok_text;
-            int tlen = (int)t0->tok_length;
-            int dot_pos;
-            int stem_si;
-            int tail_count;
-
-            for (dot_pos = 0; dot_pos < tlen; dot_pos++)
-            {
-                if (txt[dot_pos] == '.')
-                {
-                    break;
-                }
-            }
-            /* Push tails BEFORE consuming '=' so positions are correct. */
-            tail_count =
-                bc_compound_tails(ctx, txt, tlen, dot_pos, &stem_si);
-            if (tail_count < 0 || ctx->rc != IRXBC_OK)
-            {
-                return;
-            }
-            ctx->pos += 2; /* consume compound-symbol + '=' */
-            bc_expr(ctx);
-            if (ctx->rc != IRXBC_OK)
-            {
-                return;
-            }
-            emit_byte(ctx, OP_STORE_STEM);
-            emit_u16(ctx, stem_si);
-            emit_byte(ctx, (unsigned char)tail_count);
-        }
-        else
-        {
-            const char *name =
-                (t0->tok_upper != NULL) ? t0->tok_upper : t0->tok_text;
-            int si = add_sym(ctx, name);
-            if (si < 0)
-            {
-                return;
-            }
-            ctx->pos += 2;
-            bc_expr(ctx);
-            if (ctx->rc != IRXBC_OK)
-            {
-                return;
-            }
-            emit_store(ctx, si);
-        }
-        return;
-    }
-
-    /* After the assignment test: `queue = 5` assigns to a variable. */
     if (tok_kw(ctx, 0, "UPPER"))
     {
         bc_upper_stmt(ctx);
@@ -4880,6 +4840,7 @@ static const char *const bc_unsup_text[BC_UNSUP_COUNT] = {
     [BC_UNSUP_NUMERIC_FORM] = "unsupported NUMERIC form",
     [BC_UNSUP_EXPR_DEPTH] = "expression nested too deep",
     [BC_UNSUP_CTL_DEPTH] = "control stack full outside any block",
+    [BC_UNSUP_NO_END] = "DO or SELECT without END",
 };
 
 const char *irx_bc_unsup_text(int reason)

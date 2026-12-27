@@ -655,31 +655,8 @@ static inline int tok_is_kw(struct irx_parser *p, int pos, const char *kw)
 
 static int find_end_after(struct irx_parser *p, int from)
 {
-    int depth = 1;
-    int pos = from;
-
-    while (pos < p->tok_count)
-    {
-        const struct irx_token *t = &p->tokens[pos];
-        if (t->tok_type == TOK_EOF)
-        {
-            break;
-        }
-        if (tok_is_kw(p, pos, "DO") || tok_is_kw(p, pos, "SELECT"))
-        {
-            depth++;
-        }
-        else if (tok_is_kw(p, pos, "END"))
-        {
-            depth--;
-            if (depth == 0)
-            {
-                return pos + 1;
-            }
-        }
-        pos++;
-    }
-    return -1;
+    int end = irx_tokn_find_end(p->tokens, p->tok_count, from);
+    return (end < 0) ? -1 : end + 1;
 }
 
 /* Skip forward to the end of the current clause (stops at EOC/EOF/;).
@@ -802,6 +779,18 @@ static int set_var_long(struct irx_parser *p,
 }
 
 /* ------------------------------------------------------------------ */
+/*  Evaluate the expression of an instruction that has sub-keywords   */
+/* ------------------------------------------------------------------ */
+
+static int eval_stopping_at(struct irx_parser *p, int stop_set, PLstr out)
+{
+    p->stop_set = stop_set;
+    int rc = irx_pars_eval_expr(p, out);
+    p->stop_set = IRX_STOP_NONE;
+    return rc;
+}
+
+/* ------------------------------------------------------------------ */
 /*  WP-15 helper: evaluate a condition at a saved token position      */
 /*                                                                    */
 /*  Temporarily sets p->tok_pos to cond_pos, evaluates one           */
@@ -813,7 +802,7 @@ static int eval_at(struct irx_parser *p, int cond_pos, PLstr out)
     int saved = p->tok_pos;
     int rc;
     p->tok_pos = cond_pos;
-    rc = irx_pars_eval_expr(p, out);
+    rc = eval_stopping_at(p, IRX_STOP_DO, out);
     p->tok_pos = saved;
     return rc;
 }
@@ -917,7 +906,7 @@ static int kw_nop(struct irx_parser *p)
 }
 
 /* ------------------------------------------------------------------ */
-/*  THEN / ELSE — syntax barriers only, never standalone instructions  */
+/*  THEN / ELSE — a syntax error where a clause starts                */
 /* ------------------------------------------------------------------ */
 
 static int kw_then(struct irx_parser *p)
@@ -996,6 +985,7 @@ static int kw_do(struct irx_parser *p)
     }
 
     t = cur_tok(p);
+    p->stop_set = IRX_STOP_DO; /* up to the loop body */
 
     /* ---- DO FOREVER ---- */
     if (sym_matches(t, "FOREVER"))
@@ -1254,6 +1244,7 @@ body:
     }
 
 done:
+    p->stop_set = IRX_STOP_NONE;
     Lfree(p->alloc, &tmp);
     return rc;
 }
@@ -1451,7 +1442,7 @@ static int kw_if(struct irx_parser *p)
     }
 
     Lzeroinit(&cond);
-    rc = irx_pars_eval_expr(p, &cond);
+    rc = eval_stopping_at(p, IRX_STOP_THEN, &cond);
     if (rc != IRXPARS_OK)
     {
         Lfree(p->alloc, &cond);
@@ -1525,7 +1516,7 @@ static int kw_if(struct irx_parser *p)
         {
             advance_tok(p);
         }
-        if (sym_matches(cur_tok(p), "ELSE"))
+        if (tok_is_kw(p, p->tok_pos, "ELSE"))
         {
             advance_tok(p);
             while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
@@ -1555,7 +1546,7 @@ static int kw_if(struct irx_parser *p)
         {
             advance_tok(p);
         }
-        if (sym_matches(cur_tok(p), "ELSE"))
+        if (tok_is_kw(p, p->tok_pos, "ELSE"))
         {
             advance_tok(p);
             while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
@@ -1638,7 +1629,7 @@ static int kw_when(struct irx_parser *p)
         return rc;
     }
 
-    rc = irx_pars_eval_expr(p, &cond);
+    rc = eval_stopping_at(p, IRX_STOP_THEN, &cond);
     if (rc != IRXPARS_OK)
     {
         Lfree(p->alloc, &cond);
@@ -4005,7 +3996,7 @@ static const struct irx_keyword g_keyword_table[] = {
     {"ARG", kw_arg},
     {"CALL", kw_call},
     {"DO", kw_do},
-    {"ELSE", kw_else}, /* barrier only — IF consumes ELSE   */
+    {"ELSE", kw_else}, /* stray only — IF consumes ELSE     */
     {"END", kw_end},
     {"EXIT", kw_exit},
     {"IF", kw_if},
@@ -4020,7 +4011,7 @@ static const struct irx_keyword g_keyword_table[] = {
     {"SAY", kw_say},
     {"SELECT", kw_select},
     {"SIGNAL", kw_signal},
-    {"THEN", kw_then}, /* barrier only — IF consumes THEN   */
+    {"THEN", kw_then}, /* stray only — IF consumes THEN     */
     {"TRACE", kw_trace},
     {"WHEN", kw_when},
     {NULL, NULL}};
@@ -4868,25 +4859,11 @@ static int parse_concat(struct irx_parser *p, PLstr out)
             /* Implicit concat. The left operand's last token lives
              * at tok_pos - 1. If there's a column gap (same line,
              * whitespace between) it's blank concat; otherwise it's
-             * an abuttal.
-             *
-             * Keyword check: a symbol that is a known keyword (THEN,
-             * ELSE, WHEN, DO, END, etc.) cannot start a concatenated
-             * term — it is a clause-level delimiter, not an operand. */
-            if (t0->tok_type == TOK_SYMBOL)
+             * an abuttal.  A sub-keyword of the running instruction
+             * ends the expression. */
+            if (irx_tokn_stop_word(t0, p->stop_set))
             {
-                /* If the symbol is immediately followed by '(' it is a
-                 * function call, not a keyword instruction — do not stop. */
-                const struct irx_token *tnxt = peek_tok(p, 1);
-                int is_func = (tnxt != NULL &&
-                               tnxt->tok_type == TOK_LPAREN &&
-                               toks_adjacent(t0, tnxt));
-                if (!is_func && (t0->tok_flags & TOKF_KEYWORD) &&
-                    find_keyword((unsigned char *)t0->tok_upper,
-                                 (size_t)t0->tok_length) != NULL)
-                {
-                    break; /* keyword: stop concatenation */
-                }
+                break;
             }
             prev = peek_tok(p, -1);
             if (prev == NULL || prev->tok_line != t0->tok_line)
@@ -5470,8 +5447,8 @@ static int kw_push(struct irx_parser *p)
     return kw_pull(p);
 }
 
-/* These four are not in g_keyword_table: a word of that table also ends
- * an expression, and `say a queue` has to stay a concatenation. */
+/* The data stack instructions and UPPER, looked up by name only where a
+ * clause starts. */
 static const struct irx_keyword g_clause_only_table[] = {
     {"PULL", kw_pull},
     {"PUSH", kw_push},
@@ -5718,14 +5695,10 @@ int irx_pars_eval_expr(struct irx_parser *p, PLstr out)
         {
             break;
         }
-        /* Stop at keyword that starts a new syntactic clause: THEN, ELSE,
-         * DO, etc.  DO-internal keywords (TO, BY, WHILE, UNTIL) are not
-         * in the keyword table; kw_do skips continuation-commas at those
-         * boundaries explicitly. */
-        if (t_next->tok_type == TOK_SYMBOL &&
-            (t_next->tok_flags & TOKF_KEYWORD) &&
-            find_keyword((unsigned char *)t_next->tok_upper,
-                         (size_t)t_next->tok_length) != NULL)
+        /* A sub-keyword of the running instruction ends the
+         * expression.  kw_do skips continuation-commas in front of its
+         * own sub-keywords. */
+        if (irx_tokn_stop_word(t_next, p->stop_set))
         {
             break;
         }
