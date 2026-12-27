@@ -1983,7 +1983,7 @@ static void call_frame_leave(struct irx_parser *p, struct irx_exec_frame *f)
 
 /* SIGNAL, and a trapped condition, end the pending DO and SELECT of the
  * current routine; the routine itself stays active (SC28-1883-0 p.62,
- * p.150).  The bytecode path leaves all routines (#351). */
+ * p.150). */
 static void signal_unwind(struct irx_parser *p)
 {
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;

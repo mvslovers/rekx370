@@ -6,7 +6,7 @@ Forward-looking development plan. This is the **single source of truth** for
 database; this file orders the open work into strategic axes and is kept current
 as phases complete.
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 ---
 
@@ -185,6 +185,12 @@ whole-program fallback to token-walk.
   `ADDRESS env command` was consumed without effect on both paths. **Done**
   (2026-12-26): both compile to `OP_COMMAND`, which sets RC to -3 and raises
   FAILURE / ERROR; the token walk does the same. Running the commands is #343.
+- ~~**#351**~~ — `SIGNAL` and a trapped condition left all routines on the
+  bytecode path, so a handler in a routine could not RETURN. **Done**
+  (2026-12-27): the routine stays active with its variables and arguments, and
+  the eval stack goes back to the height it had at the routine's entry
+  (SC28-1883-0 p.62, p.150). PROCEDURE after SIGNAL is error 17. Not a
+  fallback gate; listed here as fixed.
 - ~~**WP-BC-NUMERIC**~~ — `NUMERIC DIGITS/FUZZ/FORM` statement (PR #188, 2026-06-03).
   Writes `wkbi_digits/fuzz/form` in the VM; the arith engine and the OC-ARITH/OC-12
   fast-path gates read them automatically. The gates correctly disable the integer
@@ -219,9 +225,6 @@ Open items:
 - **WP-CPS-09a-FU** — SIGNAL/CALL condition-trap *activation*. `SIGNAL ON`
   raises NOVALUE, SYNTAX, ERROR and FAILURE (the last two since #342), with RC
   and SIGL; open are CALL ON/OFF, HALT, NOTREADY and CONDITION() (#284).
-- **#351** — `SIGNAL` and a trapped condition leave all routines on the
-  bytecode path; SC28-1883-0 p.62 and p.150 keep the current one active, as
-  the token walk does.
 - **Token-walk's own defects** — discovered while building bytecode equivalence
   tests. The token-walk is *not* a gold standard; it is wrong in several places
   where the bytecode is right (the true reference is SC28-1883-0):

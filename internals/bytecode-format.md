@@ -304,6 +304,8 @@ advanced.
 
 `OP_PROC` is emitted immediately after the function label.  `nexposed` is the
 count of following `OP_EXPOSE`/`OP_EXPOSE_INDIRECT` instructions (informational).
+A call frame takes one `OP_PROC`: a second one, or one after a `SIGNAL` or a
+trap in the routine, raises error 17 (#351).
 
 ### 3.10 Phase 5 — Compound Variables (WP-BC-05 PR C)
 
@@ -375,12 +377,13 @@ This eliminates repeated digit-parsing of constants such as loop bounds
 Unconditional `SIGNAL label` and `SIGNAL VALUE expr` (PR A); condition traps
 `SIGNAL ON condition [NAME label]` and `SIGNAL OFF condition` (PR B).
 
-All SIGNAL forms that transfer control clear the eval stack, unwind all active
-call frames (restoring isolated variable scopes created by `OP_PROC`), close
-any active PARSE frame, set SIGL, and jump to the handler label.
-
-Leaving the call frames differs from SC28-1883-0 p.62 and p.150, which keep the
-current routine active; #351 tracks it.  The token walk follows the manual.
+All SIGNAL forms that transfer control stay in the current routine
+(SC28-1883-0 p.62, p.150): the call frames, the variable scope and the
+arguments remain, and so does the base of the DO-count counters.  The eval
+stack goes back to the height recorded in the innermost call frame at
+`OP_CALL` / `OP_CALL_BIF`, or to 0 outside a routine, so the unfinished
+expression of a caller survives.  An active PARSE frame is closed, SIGL is
+set, and control jumps to the label.
 
 Labels must be defined somewhere in the bytecode stream via `OP_LABEL`.  The
 VM pre-scans for `OP_LABEL` at startup and builds `label_pc[sym_idx]`.
@@ -409,7 +412,7 @@ caller's variables. `wkbi_sigl` mirrors the value.
 
 The VM maintains a per-execution trap table (`cond_enabled` bitmask +
 `cond_lsi[COND_COUNT]` handler index array).  When a condition fires, the VM
-performs the same unwind as explicit `SIGNAL` then jumps to the handler label.
+does the same as for an explicit `SIGNAL` and then jumps to the handler label.
 
 Per SC28-1883-0 §7: on trap fire the trap is **auto-disabled** (callers must
 re-enable inside the handler if repeated trapping is desired).  Trap state is

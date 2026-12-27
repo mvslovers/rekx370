@@ -489,12 +489,14 @@ static void test_exit_in_routine(struct envblock *env)
 
     bc_exit(env,
             "CALL f\n"
+            "SAY ARG(1)\n"
             "EXIT\n"
             "f:\n"
             "SIGNAL x\n"
             "x:\n"
-            "SAY ARG(1)\n",
-            "hello", "hello\n", 0, 0, "exec ARG(1) after SIGNAL out");
+            "SAY ARG(1)\n"
+            "RETURN\n",
+            "hello", "\nhello\n", 0, 0, "ARG(1) after SIGNAL in a routine");
 }
 
 /* ------------------------------------------------------------------ */
