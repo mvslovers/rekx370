@@ -1585,6 +1585,16 @@ static int kw_select(struct irx_parser *p)
     return IRXPARS_OK;
 }
 
+/* Once a WHEN has matched, nothing runs up to the END of the SELECT.
+ * select_end is behind that END; continue at the END itself, so that
+ * kw_end pops the frame. */
+static int goto_select_end(struct irx_parser *p,
+                           const struct irx_exec_frame *f)
+{
+    p->tok_pos = f->select_end - 1;
+    return IRXPARS_OK;
+}
+
 static int kw_when(struct irx_parser *p)
 {
     struct irx_exec_frame *f = irx_ctrl_frame_top(p);
@@ -1598,37 +1608,12 @@ static int kw_when(struct irx_parser *p)
         return fail(p, IRXPARS_SYNTAX);
     }
 
-    Lzeroinit(&cond);
-
     if (f->select_matched)
     {
-        /* A prior WHEN already matched: skip this WHEN entirely
-         * (condition + THEN + clause) and jump to the next WHEN,
-         * OTHERWISE, or END. cond was never allocated — no Lfree. */
-        /* Skip condition */
-        rc = skip_instruction(p);
-        if (rc != IRXPARS_OK)
-        {
-            return rc;
-        }
-        /* Consume THEN */
-        while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
-        {
-            advance_tok(p);
-        }
-        if (sym_matches(cur_tok(p), "THEN"))
-        {
-            advance_tok(p);
-        }
-        /* Skip THEN clause */
-        while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
-        {
-            advance_tok(p);
-        }
-        rc = skip_instruction(p);
-        return rc;
+        return goto_select_end(p, f);
     }
 
+    Lzeroinit(&cond);
     rc = eval_stopping_at(p, IRX_STOP_THEN, &cond);
     if (rc != IRXPARS_OK)
     {
@@ -1657,15 +1642,9 @@ static int kw_when(struct irx_parser *p)
 
     if (cond_true)
     {
+        /* The next WHEN or OTHERWISE leaves the SELECT. */
         f->select_matched = 1;
         rc = exec_clause(p);
-        if (rc != IRXPARS_OK)
-        {
-            return rc;
-        }
-        /* Jump to after SELECT END — kw_end will pop the frame. */
-        /* Leave tok_pos at select_end so END/OTHERWISE are skipped. */
-        /* Don't jump yet; let the normal clause loop encounter END. */
     }
     else
     {
@@ -1685,8 +1664,7 @@ static int kw_otherwise(struct irx_parser *p)
 
     if (f->select_matched)
     {
-        /* Already matched: skip the OTHERWISE body. */
-        return skip_instruction(p);
+        return goto_select_end(p, f);
     }
 
     /* No WHEN matched: mark as matched (prevents "no match" error
