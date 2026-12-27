@@ -353,7 +353,9 @@
 /*  SIGNAL ON SYNTAX.  The compiler emits it for an error it detects  */
 /*  that must still surface at run time, as on z/OS: an operand       */
 /*  nested past IRX_EXPR_NEST_MAX (error 39), a block past the        */
-/*  control stack or with the C stack short (error 11, #296).         */
+/*  control stack or with the C stack short (error 11, #296), a wrong */
+/*  argument of UPPER (error 20), and PUSH, QUEUE or PULL while there */
+/*  is no data stack (error 48, #285).                                */
 /* ================================================================== */
 
 #define OP_RAISE 0xA0 /* 2 bytes: op + errnum:u8                     */
@@ -370,6 +372,19 @@
 
 #define OP_COMMAND      0xA1   /* 3 bytes: op + env_sym:u16           */
 #define CMD_ENV_CURRENT 0xFFFF /* env_sym of a bare command clause    */
+
+/* ================================================================== */
+/*  UPPER (#344, SC28-1883-0 p.69)                                    */
+/*                                                                    */
+/*  Translate the value of one variable to upper case.  A variable    */
+/*  without a value stays without one, which OP_LOAD plus OP_STORE    */
+/*  could not do; it raises NOVALUE where that is trapped.            */
+/*  OP_UPPER_STEM takes a compound symbol: it pops tail_count tails,  */
+/*  as OP_DROP_STEM does.                                             */
+/* ================================================================== */
+
+#define OP_UPPER      0xA2 /* 3 bytes: op + sym_idx:u16              */
+#define OP_UPPER_STEM 0xA3 /* 4 bytes: op + stem_sym:u16 + tail_count:u8 */
 
 /* ================================================================== */
 /*  Per-opcode size in bytes (including the opcode byte itself)       */
@@ -405,6 +420,8 @@
      ((op) == OP_LOAD_STEM)       ? 4 :         \
      ((op) == OP_STORE_STEM)      ? 4 :         \
      ((op) == OP_DROP_STEM)       ? 4 :         \
+     ((op) == OP_UPPER)           ? 3 :         \
+     ((op) == OP_UPPER_STEM)      ? 4 :         \
      ((op) == OP_PVAR_STEM)       ? 4 :         \
      ((op) == OP_SIGNAL)       ? 3 :         \
      ((op) == OP_SIGNAL_ON)    ? 4 :         \

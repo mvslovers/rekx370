@@ -2046,6 +2046,49 @@ sources = [
 ]
 
 # ---------------------------------------------------------------
+# TSTUPPER - UPPER, and PUSH/QUEUE/PULL ending with error 48 while
+# there is no data stack (#344), on the bytecode path and on the
+# token walk.
+#
+# Invocation:
+#   TSO    :  CALL 'hlq.LOAD(TSTUPPER)'
+#   Batch  :  EXEC PGM=TSTUPPER
+#
+# Expected: CC=0
+# ---------------------------------------------------------------
+[[test]]
+name = "TSTUPPER"
+rent = false
+reus = false
+sources = [
+  "test/tstupper.c",
+  "src/irx#init.c",
+  "src/irx#term.c",
+  "src/irx#stor.c",
+  "src/irx#anch.c",
+  "src/irx#svc.c",
+  "src/irx#uid.c",
+  "src/irx#msid.c",
+  "src/irx#cond.c",
+  "src/irx#emsg.c",
+  "src/irx#bif.c",
+  "src/irx#bifs.c",
+  "src/irx#io.c",
+  "asm/irxqsam.asm",
+  "src/irx#lstr.c",
+  "src/irx#tokn.c",
+  "src/irx#vpol.c",
+  "src/irx#pars.c",
+  "src/irx#ctrl.c",
+  "src/irx#exec.c",
+  "src/irx#bcom.c",
+  "src/irx#bvm.c",
+  "src/irx#bctl.c",
+  "src/irx#arith.c",
+  "asm/istso.asm",
+]
+
+# ---------------------------------------------------------------
 # TSTBDQ - WP-BC-RT03: quote de-doubling in string literals.
 # Verifies that the bytecode compiler de-doubles escaped quotes in
 # a string literal (say 'p''q''r' -> p'q'r) on the value-expression

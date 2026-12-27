@@ -1809,6 +1809,100 @@ int irx_bc_execute(struct envblock *envblock,
                     break;
                 }
 
+                case OP_UPPER:
+                case OP_UPPER_STEM:
+                {
+                    /* #344.  A variable without a value stays without
+                     * one (SC28-1883-0 p.69). */
+                    int idx = read_u16(pc);
+                    int tail_cnt = 0;
+                    const char *name_data;
+                    int name_len;
+                    char name_buf[IRXBC_STR_MAX + 1];
+                    int vrc;
+
+                    pc += 2;
+                    if (op == OP_UPPER_STEM)
+                    {
+                        tail_cnt = (int)*pc++;
+                    }
+                    /* stack[sp] holds the value while it is translated. */
+                    if (sp < tail_cnt || sp >= IRXBC_STACK_DEPTH)
+                    {
+                        vm_rc = IRXBC_ERR_STACK;
+                        goto done;
+                    }
+                    name_len =
+                        get_entry(sym_base, n_syms, idx, &name_data);
+                    if (name_len < 0 || name_len > IRXBC_STR_MAX)
+                    {
+                        vm_rc = IRXBC_ERR_OPCODE;
+                        goto done;
+                    }
+                    memcpy(name_buf, name_data, (size_t)name_len);
+                    sp -= tail_cnt;
+                    for (int i = 0; i < tail_cnt; i++)
+                    {
+                        const char *tv =
+                            (const char *)Lpstr(stack[sp + i].str);
+                        int tl = (int)Llen(stack[sp + i].str);
+                        int dot = (i > 0) ? 1 : 0;
+
+                        if (name_len + dot + tl > IRXBC_STR_MAX)
+                        {
+                            vm_rc = IRXBC_ERR_STOR;
+                            goto done;
+                        }
+                        if (dot)
+                        {
+                            name_buf[name_len++] = '.';
+                        }
+                        for (int j = 0; j < tl; j++)
+                        {
+                            name_buf[name_len++] =
+                                (char)toupper((unsigned char)tv[j]);
+                        }
+                    }
+                    name_buf[name_len] = '\0';
+                    vrc = vpool_get_buf(vpool, name_buf, name_len,
+                                        stack[sp].str, NULL, NULL);
+                    if (vrc == VPOOL_NOT_FOUND)
+                    {
+                        if (cond_enabled & COND_NOVALUE)
+                        {
+                            int ci_nv = cond_bit_index(COND_NOVALUE);
+                            if (ci_nv >= 0 && cond_lsi[ci_nv] >= 0 &&
+                                label_pc != NULL &&
+                                label_pc[cond_lsi[ci_nv]] >= 0)
+                            {
+                                irx_cond_raise(envblock, 0, 0, name_buf);
+                                fired_cond = COND_NOVALUE;
+                                trap_target = label_pc[cond_lsi[ci_nv]];
+                                goto trap_jump;
+                            }
+                        }
+                        break;
+                    }
+                    if (vrc != VPOOL_OK)
+                    {
+                        vm_rc = IRXBC_ERR_STOR;
+                        goto done;
+                    }
+                    unsigned char *val =
+                        (unsigned char *)Lpstr(stack[sp].str);
+                    for (size_t i = 0; i < Llen(stack[sp].str); i++)
+                    {
+                        val[i] = (unsigned char)toupper(val[i]);
+                    }
+                    if (vpool_set_buf(vpool, name_buf, name_len,
+                                      stack[sp].str, 0, 0) != VPOOL_OK)
+                    {
+                        vm_rc = IRXBC_ERR_STOR;
+                        goto done;
+                    }
+                    break;
+                }
+
                 /* ---- Compound variable ops (WP-BC-05 PR C) --------- */
                 case OP_LOAD_STEM:
                 {

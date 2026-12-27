@@ -105,6 +105,8 @@ static const struct { unsigned char op; const char *name; } op_names[] = {
     { OP_ADDRESS_SET,      "ADDRESS_SET"      },
     { OP_ADDRESS_VALUE,    "ADDRESS_VALUE"    },
     { OP_COMMAND,          "COMMAND"          },
+    { OP_UPPER,            "UPPER"            },
+    { OP_UPPER_STEM,       "UPPER_STEM"       },
 };
 
 /* clang-format on */

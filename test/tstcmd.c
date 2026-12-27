@@ -388,13 +388,12 @@ static void test_blocks(void)
            "f 3\n", "trap from WHEN");
 }
 
-/* Instructions that are not implemented yet (#344, #263) pass through
+/* Instructions that are not implemented yet (#263) pass through
  * the same place as a command.  They are not commands. */
 static void test_not_commands(void)
 {
-    static const char *const stmt[] = {
-        "queue 'one'", "push 'one'", "pull q", "options 'ETMODE'",
-        "upper x", "interpret 'x = 1'"};
+    static const char *const stmt[] = {"options 'ETMODE'",
+                                       "interpret 'x = 1'"};
 
     printf("\n--- instructions that are not commands ---\n");
 
