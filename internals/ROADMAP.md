@@ -229,8 +229,8 @@ Open items:
 - **Token-walk's own defects** — discovered while building bytecode equivalence
   tests. The token-walk is *not* a gold standard; it is wrong in several places
   where the bytecode is right (the true reference is SC28-1883-0):
-  - **SYNTAX trap** — `SIGNAL ON SYNTAX` does not trap in the token walk: the
-    exec ends with the error instead.
+  - **SYNTAX trap** (#358) — `SIGNAL ON SYNTAX` does not trap in the token
+    walk: the exec ends with the error instead.
   - **WP-TW-DECDO** — `do j=1.1 to 2.2 by 1.1` steps wrong in token-walk.
   - **WP-TW-STEMRESET** — bare-stem assignment doesn't clear tails (bytecode
     fixed via #186; token-walk still has the bug). Academic until/unless
