@@ -134,14 +134,14 @@ int irx_init_term(struct envblock *envblock, int *out_reason_code)
 
     /* Read now: once freed, the slot may be claimed by another task. */
     uint32_t my_token = my_slot->token;
-    uint32_t my_tcb = my_slot->tcb_ptr;
     int my_is_tso = (my_slot->flags & IRXANCHR_FLAG_TSO_ATTACHED) != 0;
 
     /* A DELETE only undoes a LOAD of the same task: issued by another
      * task it would take away the hold of one of that task's own
      * environments, and the module would go while that environment
-     * still uses it.  The creator's LOADs are left to its task. */
-    int own_task = my_tcb == term_tcb();
+     * still uses it.  The creator's LOADs are left to its task.  A task
+     * at the TCB address of an ended creator is another task (#341). */
+    int own_task = irx_anchor_is_own(hdr, my_slot, term_tcb());
 
     /* Step 2b: let the I/O routine close its files while it is still
      * loaded (#302). */

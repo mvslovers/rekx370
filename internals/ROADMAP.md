@@ -380,8 +380,17 @@ needed for a *complete* REXX.
 > CS, and a full table makes IRXINIT fail with RC 20, reason 24. Tests:
 > `TSTLEAK`, `TSTLOOKP`, `TSTMANY`, `TSTCONC`, `TSTTERM` T12-T15,
 > `TSTANSL`. The rules are in
-> `architecture.md` §6.5. Open: entries of tasks that end without IRXTERM
-> are never removed (#341).
+> `architecture.md` §6.5.
+
+> **2026-12-26 — slots of tasks that ended without IRXTERM (#341).** Such a
+> task kept its slot, so IRXINIT ended with RC 20 after 61 of them, and a new
+> task at the same TCB address inherited from the dead environment, read
+> freed storage (S0C4) or gave back its own LOADs when it terminated it. Now
+> each entry carries an ENQ that the system releases with its task. By TCB
+> address only the caller's own environment is used; on a full table the
+> oldest entry without a living task is taken over, never the one in
+> ECTENVBK. Tests: `TSTDEAD` (batch and TSO), `TSTANSL` T11-T13. Rules and
+> limits in `architecture.md` §6.5.
 
 > **2026-09-27 — module cut (#254).** IRXINIT and IRXTERM link only the
 > environment core: 44 K each instead of 331 K. They used to carry the whole

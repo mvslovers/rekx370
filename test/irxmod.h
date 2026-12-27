@@ -41,12 +41,12 @@ static __attribute__((unused)) int irxmod_load(struct irxmod *m)
 }
 
 /* IRXINIT with any function code.  *envp is the output (INITENVB,
- * FINDENVB) or the input (CHEKENVB). */
-static __attribute__((unused)) int irxmod_init_call(const struct irxmod *m, const char *fcode,
-                                                    struct envblock **envp, int *reason)
+ * FINDENVB) or the input (CHEKENVB); parmblock may be NULL. */
+static __attribute__((unused)) int irxmod_init_pb(const struct irxmod *m, const char *fcode,
+                                                  struct parmblock *parmblock,
+                                                  struct envblock **envp, int *reason)
 {
     void *parmmod = NULL;
-    void *parmblock = NULL;
     void *userfield = NULL;
     void *reserved = NULL;
     unsigned vlist[7];
@@ -60,6 +60,12 @@ static __attribute__((unused)) int irxmod_init_call(const struct irxmod *m, cons
     vlist[5] = (unsigned)(unsigned long)envp;
     vlist[6] = (unsigned)(unsigned long)reason | 0x80000000U;
     return trx_callv(m->init, vlist);
+}
+
+static __attribute__((unused)) int irxmod_init_call(const struct irxmod *m, const char *fcode,
+                                                    struct envblock **envp, int *reason)
+{
+    return irxmod_init_pb(m, fcode, NULL, envp, reason);
 }
 
 static __attribute__((unused)) int irxmod_new(const struct irxmod *m, struct envblock **envp,
