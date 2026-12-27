@@ -164,4 +164,25 @@ int irx_is_symbol_char(int c) asm("IRXISYMC");
  * Used by SYMBOL() and DATATYPE('S'). */
 int is_rexx_symbol(const unsigned char *s, size_t len) asm("IRXISSYM");
 
+/* ================================================================== */
+/*  Sub-keywords and block structure                                  */
+/* ================================================================== */
+
+/* Which words end an expression depends on the instruction it stands
+ * in; everywhere else they are ordinary symbols (SC28-1883-0: TO, BY,
+ * FOR, WHILE and UNTIL are reserved within a DO instruction, THEN
+ * within the expression of IF and WHEN). */
+#define IRX_STOP_NONE 0 /* no word ends the expression      */
+#define IRX_STOP_DO   1 /* TO BY FOR WHILE UNTIL            */
+#define IRX_STOP_THEN 2 /* THEN                             */
+
+/* 1 if t is a sub-keyword of stop_set (IRX_STOP_*). */
+int irx_tokn_stop_word(const struct irx_token *t, int stop_set) asm("IRXTOKSW");
+
+/* Index of the END that closes the block containing tokens[from], or -1
+ * if there is none.  DO, SELECT and END count only where a clause
+ * starts; anywhere else they are ordinary symbols. */
+int irx_tokn_find_end(const struct irx_token *tokens, int count,
+                      int from) asm("IRXTOKFE");
+
 #endif /* IRXTOKN_H */

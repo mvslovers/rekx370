@@ -23,7 +23,9 @@
 /*    3. equivalence vs. token-walk across abuttal / blank / mixed     */
 /*       concatenation variants (CON-18: byte-identical behaviour);    */
 /*    4. ADDRESS() and TRACE() behind another term are function calls  */
-/*       and stay on the bytecode path (rekx370#355).                  */
+/*       and stay on the bytecode path (rekx370#355);                  */
+/*    5. a variable named like a keyword is an ordinary symbol unless  */
+/*       the instruction reserves it, on both paths (rekx370#366).     */
 /*                                                                    */
 /*  Cross-compile build (Linux/gcc):                                  */
 /*    LSTR="-I contrib/lstring370-0.1.0-dev/include"                  */
@@ -393,6 +395,217 @@ static void test_bif_after_term(struct envblock *env)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Keywords are not reserved (rekx370#366)                           */
+/*                                                                    */
+/*  TO, BY, FOR, WHILE and UNTIL are reserved within a DO             */
+/*  instruction, THEN within the expression of IF and WHEN            */
+/*  (SC28-1883-0); everywhere else these and all other keywords name   */
+/*  variables.  The expected output is checked on both paths: a       */
+/*  comparison of the two passes when both are wrong.                 */
+/* ------------------------------------------------------------------ */
+
+static const char *const g_words[] = {
+    "then", "else", "end", "when", "otherwise", "to", "by", "for",
+    "while", "until", "forever", "if", "do", "say", "select", "exit",
+    "iterate", "leave", "nop", "call", "return", "procedure", "parse",
+    "drop", "signal", "trace", "address", "arg", "numeric"};
+
+#define WORD_COUNT ((int)(sizeof(g_words) / sizeof(g_words[0])))
+
+static int is_do_word(const char *w)
+{
+    return strcmp(w, "to") == 0 || strcmp(w, "by") == 0 ||
+           strcmp(w, "for") == 0 || strcmp(w, "while") == 0 ||
+           strcmp(w, "until") == 0;
+}
+
+/* The token walk runs src with RC=0 and prints exactly expected. */
+static void tw_exact(struct envblock *env, const char *src,
+                     const char *expected, const char *tag)
+{
+    struct irx_wkblk_int *wk = (struct irx_wkblk_int *)env->envblock_workblok_ext;
+    int exit_rc = 0;
+    int rc;
+    char label[160];
+
+    cap_reset();
+    wk->wkbi_use_bytecode = 0;
+    rc = irx_exec_run(src, (int)strlen(src), NULL, 0, &exit_rc, env);
+
+    snprintf(label, sizeof(label), "tw-exact: %s", tag);
+    CHECK(rc == 0 && exit_rc == 0 && strcmp(g_cap, expected) == 0, label);
+    if (rc != 0 || exit_rc != 0 || strcmp(g_cap, expected) != 0)
+    {
+        printf("    rc=%d exit_rc=%d\n", rc, exit_rc);
+        printf("    expected:[%s]\n", expected);
+        printf("    got:     [%s]\n", g_cap);
+    }
+}
+
+static void both_exact(struct envblock *env, const char *src,
+                       const char *expected, const char *tag)
+{
+    bc_exact(env, src, expected, tag);
+    tw_exact(env, src, expected, tag);
+}
+
+/* Both paths end with an error before anything is printed. */
+static void both_fail(struct envblock *env, const char *src, const char *tag)
+{
+    struct irx_wkblk_int *wk = (struct irx_wkblk_int *)env->envblock_workblok_ext;
+
+    for (int bc = 0; bc <= 1; bc++)
+    {
+        int exit_rc = 0;
+        int rc;
+        char label[160];
+
+        cap_reset();
+        wk->wkbi_use_bytecode = bc;
+        rc = irx_exec_run(src, (int)strlen(src), NULL, 0, &exit_rc, env);
+        wk->wkbi_use_bytecode = 0;
+
+        snprintf(label, sizeof(label), "%s error: %s",
+                 bc ? "bc" : "tw", tag);
+        CHECK(rc != 0 && g_cap_len == 0, label);
+    }
+}
+
+/* One word behind a term, in the places where an expression can stand.
+ * fmt takes the word twice. */
+static void word_case(struct envblock *env, const char *fmt, const char *word,
+                      const char *expected, const char *where)
+{
+    char src[256];
+    char tag[96];
+
+    snprintf(src, sizeof(src), fmt, word, word);
+    snprintf(tag, sizeof(tag), "%s %s", word, where);
+    both_exact(env, src, expected, tag);
+}
+
+static void test_keyword_variables(struct envblock *env)
+{
+    printf("\n[variables named like a keyword]\n");
+
+    for (int i = 0; i < WORD_COUNT; i++)
+    {
+        const char *w = g_words[i];
+
+        word_case(env, "%s='v'\nsay 'a' %s 'z'", w, "a v z\n",
+                  "between terms");
+        word_case(env, "%s='v'\nsay 'a',\n    %s", w, "a v\n",
+                  "after a continuation comma");
+        word_case(env, "do 1\n  %s='v'\n  say 'a' %s\nend\nsay 'n'", w,
+                  "a v\nn\n", "in a DO body");
+        word_case(env, "if 0 then nop\n%s='v'\nsay 'a' %s", w, "a v\n",
+                  "behind an IF");
+        word_case(env,
+                  "select\nwhen 0 then nop\notherwise\n  %s='v'\n"
+                  "  say 'a' %s\nend",
+                  w, "a v\n", "behind OTHERWISE");
+        word_case(env,
+                  "%s='v'\ndo while 0\n  say 'x' %s\nend\nsay 'n'", w, "n\n",
+                  "in a skipped block");
+
+        if (strcmp(w, "then") != 0)
+        {
+            word_case(env, "%s='v'\nif 'a' %s = 'a v' then say 'y'", w,
+                      "y\n", "in an IF condition");
+            word_case(env,
+                      "%s='v'\nselect\nwhen 'a' %s = 'a v' then say 'y'\nend",
+                      w, "y\n", "in a WHEN condition");
+        }
+        if (!is_do_word(w))
+        {
+            word_case(env,
+                      "%s='v'\ndo while 'a' %s = 'a v'\n  say 'y'\n"
+                      "  leave\nend",
+                      w, "y\n", "in a WHILE condition");
+            /* n bounds the loop when the condition never holds. */
+            word_case(env,
+                      "%s='v'\nn=0\ndo until 'a' %s = 'a v'\n  n=n+1\n"
+                      "  say 'y'\n  if n > 1 then leave\nend",
+                      w, "y\n", "in an UNTIL condition");
+        }
+    }
+
+    /* The examples of the issue. */
+    both_exact(env, "to='bob'; say 'mail' to", "mail bob\n", "mail to");
+    both_exact(env, "by=2; x='a' by; say x", "a 2\n", "x='a' by");
+    both_exact(env, "address='Main'; say 'at' address", "at Main\n",
+               "at address");
+    both_exact(env, "trace=5; say 'v' trace", "v 5\n", "v trace");
+    both_exact(env, "end=5; say 'last' end 'x'", "last 5 x\n", "last end x");
+}
+
+/* A skipped block ends at its own END, not at a variable named END. */
+static void test_skipped_blocks(struct envblock *env)
+{
+    printf("\n[END of a skipped block]\n");
+
+    both_exact(env, "do while 0; say 'last' end 'x'; end\nsay 'n'", "n\n",
+               "'last' end 'x'");
+    both_exact(env, "do while 0; say then end; end\nsay 'n'", "n\n",
+               "then end");
+    both_exact(env, "do while 0; say else do; end\nsay 'n'", "n\n",
+               "else do");
+    both_exact(env, "do while 0; say otherwise end; end\nsay 'n'", "n\n",
+               "otherwise end");
+    both_exact(env, "if 0 then do\n  say then end\nend\nsay 'n'", "n\n",
+               "THEN DO skipped");
+    /* THEN on its own line always takes the token walk. */
+    tw_exact(env,
+             "do while 0\n  if 1\n  then do\n    nop\n  end\nend\nsay 'n'",
+             "n\n", "THEN on its own line");
+    both_exact(env,
+               "do while 0; if 1 then nop else do; nop; end; end\nsay 'n'",
+               "n\n", "ELSE DO behind NOP");
+    both_exact(env,
+               "do while 0\n  select\n    when 0 then do\n      nop\n"
+               "    end\n    otherwise do\n      nop\n    end\n  end\n"
+               "end\nsay 'n'",
+               "n\n", "SELECT inside a skipped block");
+}
+
+/* The sub-keywords of DO, IF and WHEN keep their meaning. */
+static void test_sub_keywords(struct envblock *env)
+{
+    printf("\n[sub-keywords of DO, IF and WHEN]\n");
+
+    both_exact(env, "do i = 1 to 3\n  say i\nend", "1\n2\n3\n", "TO");
+    both_exact(env, "do i = 1 to 5 by 2\n  say i\nend", "1\n3\n5\n", "BY");
+    /* FOR: the token walk ignores it, with or without this change. */
+    bc_exact(env, "do i = 1 to 5 for 2\n  say i\nend", "1\n2\n", "FOR");
+    both_exact(env, "n=0\ndo while n < 2\n  n = n + 1\n  say n\nend",
+               "1\n2\n", "WHILE");
+    both_exact(env, "n=0\ndo until n = 2\n  n = n + 1\n  say n\nend",
+               "1\n2\n", "UNTIL");
+    both_exact(env, "do forever\n  leave\nend\nsay 'n'", "n\n", "FOREVER");
+    both_exact(env, "do to = 1 to 2\n  say to\nend", "1\n2\n",
+               "TO as the control variable");
+    both_exact(env, "to='v'\ndo i = 1 to 2\n  say i to\nend", "1 v\n2 v\n",
+               "TO in the loop body");
+    both_fail(env, "do i = 1 to length(x to)\n  say i\nend",
+              "TO as a function argument in a DO");
+
+    both_exact(env, "if 1 then say 'y'", "y\n", "IF THEN");
+    both_exact(env, "if 1,\n  then say 'y'", "y\n",
+               "IF, continuation comma, THEN");
+    both_exact(env, "select\nwhen 1,\n  then say 'y'\nend", "y\n",
+               "WHEN, continuation comma, THEN");
+    both_exact(env, "if 1 then say 'x'; else say 'y'", "x\n", "; ELSE");
+    both_exact(env, "if 0 then say 'x'; else say 'y'", "y\n", "; ELSE taken");
+
+    /* Without the ';' ELSE and END belong to the expression. */
+    both_exact(env, "if 1 then say 'x' else say 'y'", "x ELSE SAY y\n",
+               "ELSE without ';'");
+    both_exact(env, "do 1\n  say 'x' end\nend", "x END\n", "END without ';'");
+    both_fail(env, "do i = 1 to 2; say i end", "DO without END");
+    both_fail(env, "select; when 1 then say 'a'", "SELECT without END");
+}
+
+/* ------------------------------------------------------------------ */
 /*  main                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -421,6 +634,9 @@ int main(void)
     test_repros(env);
     test_equivalence(env);
     test_bif_after_term(env);
+    test_keyword_variables(env);
+    test_skipped_blocks(env);
+    test_sub_keywords(env);
 
     irxterm(env);
 

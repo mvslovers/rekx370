@@ -122,6 +122,7 @@ struct irx_parser
     int call_argc;        /* number of argument positions            */
 
     int expr_depth; /* nested expression levels now open (#294) */
+    int stop_set;   /* IRX_STOP_*: sub-keywords of the instruction */
 };
 
 /* ================================================================== */
