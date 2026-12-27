@@ -5378,7 +5378,8 @@ static int is_upper_name(const struct irx_token *t)
 /* Translate the variable `t` names; one without a value is left alone. */
 static int upper_variable(struct irx_parser *p, const struct irx_token *t)
 {
-    Lstr name, value;
+    Lstr name;
+    Lstr value;
     int rc = IRXPARS_OK;
 
     Lzeroinit(&name);
