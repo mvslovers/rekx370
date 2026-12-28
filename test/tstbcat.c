@@ -27,7 +27,9 @@
 /*    5. a variable named like a keyword is an ordinary symbol unless  */
 /*       the instruction reserves it, on both paths (rekx370#366);     */
 /*    6. once a WHEN has matched, nothing else runs up to the END of   */
-/*       its SELECT, on both paths (rekx370#370).                      */
+/*       its SELECT, on both paths (rekx370#370);                      */
+/*    7. an IF or SELECT in a branch that is not taken is skipped as   */
+/*       a whole, on both paths (rekx370#379, #381).                   */
 /*                                                                    */
 /*  Cross-compile build (Linux/gcc):                                  */
 /*    LSTR="-I contrib/lstring370-0.1.0-dev/include"                  */
@@ -747,6 +749,135 @@ static void test_select_after_match(struct envblock *env)
 }
 
 /* ------------------------------------------------------------------ */
+/*  IF and SELECT in a branch that is not taken (rekx370#379, #381)   */
+/* ------------------------------------------------------------------ */
+
+/* Run a format with three flags a, b, c set in front of it. */
+static void with_flags(struct envblock *env, int a, int b, int c,
+                       const char *body, const char *expected, const char *tag)
+{
+    char src[512];
+    char label[80];
+
+    snprintf(src, sizeof(src), "a = %d; b = %d; c = %d\n%s", a, b, c, body);
+    snprintf(label, sizeof(label), "%s, a b c = %d %d %d", tag, a, b, c);
+    both_exact(env, src, expected, label);
+}
+
+static void test_skipped_if_select(struct envblock *env)
+{
+    printf("\n[IF and SELECT in a branch that is not taken]\n");
+
+    /* The four execs of #379. */
+    both_exact(env,
+               "if 0 then if 1 then say 'a'\nelse say 'b'\nsay 'z'",
+               "z\n", "IF ELSE behind THEN");
+    both_exact(env,
+               "if 0 then if 1 then do\n  say 'a'\n  say 'b'\nend\nsay 'z'",
+               "z\n", "IF DO behind THEN");
+    both_exact(env,
+               "if 1 then say 'x'\nelse if 1 then do\n  say 'a'\n"
+               "  say 'b'\nend\nsay 'z'",
+               "x\nz\n", "IF DO behind ELSE");
+    both_exact(env,
+               "select\nwhen 0 then if 1 then say 'a'\n  else say 'b'\n"
+               "otherwise say 'o'\nend\nsay 'z'",
+               "o\nz\n", "IF ELSE behind WHEN THEN");
+
+    /* The example of #381 and its two variants. */
+    both_exact(env,
+               "if 0 then select\n  when 1 then say 'in'\nend\nsay 'z'",
+               "z\n", "SELECT behind THEN");
+    both_exact(env,
+               "if 1 then say 'y'\nelse select\n  when 1 then say 'in'\n"
+               "end\nsay 'z'",
+               "y\nz\n", "SELECT behind ELSE");
+    both_exact(env,
+               "i = 1\nselect\n  when i=2 then select\n"
+               "    when 0 then nop\n    otherwise\n      say 'in1'\n"
+               "      say 'in2'\n  end\n  when i=1 then say 'one'\n"
+               "  otherwise say 'other'\nend\nsay 'z'",
+               "one\nz\n", "SELECT behind WHEN THEN");
+
+    /* Three IFs, each with its ELSE: every ELSE has to find its IF. */
+    {
+        static const char *body =
+            "if a then\n  if b then\n    if c then say 'p'\n"
+            "    else say 'q'\n  else say 'r'\nelse say 's'\nsay 'z'";
+
+        with_flags(env, 0, 1, 1, body, "s\nz\n", "three IF ELSE");
+        with_flags(env, 1, 0, 1, body, "r\nz\n", "three IF ELSE");
+        with_flags(env, 1, 1, 0, body, "q\nz\n", "three IF ELSE");
+        with_flags(env, 1, 1, 1, body, "p\nz\n", "three IF ELSE");
+    }
+    /* The same on one line, and nested in a branch that is skipped. */
+    both_exact(env,
+               "if 0 then if 1 then if 1 then say 'p'; else say 'q';"
+               " else say 'r'; else say 's'; say 'z'",
+               "s\nz\n", "three IF ELSE on one line");
+    both_exact(env,
+               "if 0 then if 1 then if 1 then say 'p'; else say 'q';"
+               " else say 'r'; say 'z'",
+               "z\n", "outer IF without ELSE");
+    both_exact(env,
+               "if 0 then if 1 then if 1 then say 'p'; say 'z'",
+               "z\n", "no ELSE at all");
+    both_exact(env,
+               "if 0 then if 1 then say 'a'\nsay 'z1'\nsay 'z2'",
+               "z1\nz2\n", "the clause behind the IF runs");
+
+    /* ELSE IF chain. */
+    {
+        static const char *body =
+            "if a then say 'x'\nelse if b then say 'y'\n"
+            "else if c then do\n  say 'w1'\n  say 'w2'\nend\n"
+            "else say 'v'\nsay 'z'";
+
+        with_flags(env, 1, 1, 1, body, "x\nz\n", "ELSE IF chain");
+        with_flags(env, 0, 1, 1, body, "y\nz\n", "ELSE IF chain");
+        with_flags(env, 0, 0, 1, body, "w1\nw2\nz\n", "ELSE IF chain");
+        with_flags(env, 0, 0, 0, body, "v\nz\n", "ELSE IF chain");
+    }
+
+    /* DO and SELECT as the instruction of the inner IF. */
+    both_exact(env,
+               "if 0 then if 1 then do\n  say 'a'\nend\nelse do\n"
+               "  say 'b'\n  say 'c'\nend\nelse say 'e'\nsay 'z'",
+               "e\nz\n", "inner IF with DO and ELSE DO");
+    both_exact(env,
+               "if 0 then if 1 then select\n  when 1 then say 'a'\n"
+               "  otherwise say 'b'\nend\nelse select\n"
+               "  when 1 then say 'c'\nend\nsay 'z'",
+               "z\n", "inner IF with SELECT and ELSE SELECT");
+    both_exact(env,
+               "if 0 then if 1 then do; if 1 then say 'a'; else say 'b';"
+               " end; else do i = 1 to 2; say i; end; say 'z'",
+               "z\n", "IF inside the DO of the inner IF");
+    both_exact(env,
+               "select; when 0 then if 1 then select; when 1 then say 'a';"
+               " end; else do; say 'b'; end; when 1 then say 'w';"
+               " otherwise say 'o'; end; say 'z'",
+               "w\nz\n", "IF with SELECT behind WHEN on one line");
+
+    /* THEN and ELSE on lines of their own.  The compiler leaves a THEN
+     * at the start of a line to the token walk, so no bc_exact here. */
+    {
+        static const char *src =
+            "if 0 then\n  if 1\n  then\n    say 'a'\n  else\n"
+            "    say 'b'\nsay 'z'";
+
+        tw_exact(env, src, "z\n", "THEN and ELSE on their own lines");
+        equiv(env, src, "THEN and ELSE on their own lines");
+    }
+
+    /* Names that look like keywords. */
+    both_exact(env,
+               "if = 1; else = 2\nif 0 then if if then else = 3\n"
+               "say else\nsay 'z'",
+               "2\nz\n", "variables IF and ELSE");
+}
+
+/* ------------------------------------------------------------------ */
 /*  main                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -779,6 +910,7 @@ int main(void)
     test_skipped_blocks(env);
     test_sub_keywords(env);
     test_select_after_match(env);
+    test_skipped_if_select(env);
 
     irxterm(env);
 
