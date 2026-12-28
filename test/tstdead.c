@@ -66,6 +66,7 @@ enum
     LIVE_DEPTH = 5,
     DEAD_HELD = SLOTS - MAIN_HELD - LIVE_TASKS * LIVE_DEPTH,
     TSO_DEAD = 3,
+    TCB_TRIES = 20,
     OWN_SUBPOOL = 1, /* a subtask does not share it */
     ABEND_CODE = 100,
     STACK = 64 * 1024
@@ -163,6 +164,37 @@ static int leave_behind(struct dead *d, struct parmblock *pb, int abend)
     d->abend = abend;
     d->rc = -1;
     return run_task(dead_task, d);
+}
+
+/* Leave an environment behind and run func in a new task, until that
+ * task has the TCB address of the ended one: MVS does not promise it.
+ * func finds the ended task in *d, stores its own TCB address in *tcb
+ * and does nothing else when the two differ.  Returns 1 when they
+ * matched; otherwise the case cannot run. */
+static int follow_dead(struct dead *d, struct parmblock *pb,
+                       int (*func)(void *, void *), void *arg,
+                       const unsigned *tcb)
+{
+    int i;
+
+    for (i = 1; i <= TCB_TRIES; i++)
+    {
+        if (leave_behind(d, pb, 0) != 0 || d->rc != 0 ||
+            run_task(func, arg) != 0)
+        {
+            CHECK(0, "a task leaves its environment, a new one follows it");
+            return 0;
+        }
+        if (*tcb == d->tcb)
+        {
+            printf("RESULT same TCB address %08X in try %d\n", *tcb, i);
+            return 1;
+        }
+    }
+    printf("  SKIP: no new task had the TCB address of an ended one in %d "
+           "tries\n",
+           TCB_TRIES);
+    return 0;
 }
 
 /* Occupied slots that hold the same ENVBLOCK address as an earlier
@@ -321,8 +353,8 @@ static void many_dead(const char *title, int subpool, int abend)
 
 struct heir
 {
+    const struct dead *ended;
     unsigned tcb;
-    struct envblock *old;
     int found_old;
     int rc;
     char language[4];
@@ -338,9 +370,13 @@ static int heir_task(void *arg1, void *arg2)
 
     (void)arg2;
     h->tcb = current_tcb();
+    if (h->tcb != h->ended->tcb)
+    {
+        return 0;
+    }
     h->found_old =
         irxmod_init_call(&mods, "FINDENVB", &found, &reason) == 0 &&
-        found == h->old;
+        found == h->ended->env;
     h->rc = new_env(NULL, &env, &reason);
     if (h->rc == 0)
     {
@@ -364,20 +400,17 @@ static void inherit_nothing(void)
         return;
     }
     make_pb(&pb, "XYZ", 0);
-    (void)leave_behind(&d, &pb, 0);
-    CHECK(d.rc == 0, "the ended task had an environment of language XYZ");
-
     memset(&h, 0, sizeof(h));
-    h.old = d.env;
+    h.ended = &d;
     h.rc = -1;
-    CHECK(run_task(heir_task, &h) == 0, "the new task ends normally");
-    CHECK(h.tcb == d.tcb, "it has the TCB address of the ended one");
-    CHECK(!h.found_old, "FINDENVB does not return the old environment");
-    CHECK(h.rc == 0 && h.term_rc == 0, "IRXINIT and IRXTERM work in it");
-    printf("RESULT TCB %08X / %08X, language of the new environment '%s'\n",
-           d.tcb, h.tcb, h.language);
-    CHECK(h.rc == 0 && memcmp(h.language, "XYZ", 3) != 0,
-          "the new environment inherits nothing");
+    if (follow_dead(&d, &pb, heir_task, &h, &h.tcb))
+    {
+        CHECK(!h.found_old, "FINDENVB does not return the old environment");
+        CHECK(h.rc == 0 && h.term_rc == 0, "IRXINIT and IRXTERM work in it");
+        printf("RESULT language of the new environment '%s'\n", h.language);
+        CHECK(h.rc == 0 && memcmp(h.language, "XYZ", 3) != 0,
+              "the new environment inherits nothing");
+    }
     case_end(main_env);
 }
 
@@ -387,7 +420,7 @@ static void inherit_nothing(void)
 
 struct undertaker
 {
-    struct envblock *old;
+    const struct dead *ended;
     unsigned tcb;
     char name[IRXHOLDS_MODULES][9];
     int names;
@@ -409,6 +442,10 @@ static int undertaker_task(void *arg1, void *arg2)
 
     (void)arg2;
     u->tcb = current_tcb();
+    if (u->tcb != u->ended->tcb)
+    {
+        return 0;
+    }
     make_pb(&pb, "ENU", 0);
     u->new_rc = new_env(&pb, &env, &reason);
     if (u->new_rc != 0)
@@ -419,7 +456,7 @@ static int undertaker_task(void *arg1, void *arg2)
     {
         u->before[i] = irxholds(u->name[i]);
     }
-    u->term_old_rc = irxmod_term(&mods, u->old);
+    u->term_old_rc = irxmod_term(&mods, u->ended->env);
     for (i = 0; i < u->names; i++)
     {
         u->after[i] = irxholds(u->name[i]);
@@ -448,14 +485,6 @@ static void foreign_term(void)
     {
         return;
     }
-    make_pb(&pb, "ENU", 0);
-    (void)leave_behind(&d, &pb, 0);
-    if (d.rc != 0)
-    {
-        CHECK(0, "the ended task had an environment");
-        case_end(main_env);
-        return;
-    }
     old_pb = main_env->envblock_parmblock;
     if (old_pb->parmblock_subpool != 0)
     {
@@ -467,31 +496,33 @@ static void foreign_term(void)
         return;
     }
 
+    make_pb(&pb, "ENU", 0);
     memset(&u, 0, sizeof(u));
-    u.old = d.env;
+    u.ended = &d;
     u.new_rc = -1;
     u.names = irxholds_names(u.name, main_env);
     for (i = 0; i < u.names; i++)
     {
         (void)irx_svc_load(u.name[i]); /* keeps the module in place */
     }
-    CHECK(run_task(undertaker_task, &u) == 0, "the new task ends normally");
-    CHECK(u.tcb == d.tcb, "it has the TCB address of the ended one");
-    CHECK(u.new_rc == 0, "it has an environment of its own");
-    CHECK(u.term_old_rc == 0, "IRXTERM of the old one ends with RC 0");
-    for (i = 0; i < u.names; i++)
+    if (follow_dead(&d, &pb, undertaker_task, &u, &u.tcb))
     {
-        printf("RESULT %-8s holds of the new task: %d, after the old %d, "
-               "after its own %d\n",
-               u.name[i], u.before[i], u.after[i], u.left[i]);
-        held += u.before[i] > 0;
-        kept &= u.after[i] == u.before[i];
-        given_back &= u.left[i] == 0;
+        CHECK(u.new_rc == 0, "it has an environment of its own");
+        CHECK(u.term_old_rc == 0, "IRXTERM of the old one ends with RC 0");
+        for (i = 0; i < u.names; i++)
+        {
+            printf("RESULT %-8s holds of the new task: %d, after the old %d, "
+                   "after its own %d\n",
+                   u.name[i], u.before[i], u.after[i], u.left[i]);
+            held += u.before[i] > 0;
+            kept &= u.after[i] == u.before[i];
+            given_back &= u.left[i] == 0;
+        }
+        CHECK(u.names > 1 && held == u.names,
+              "its own environment holds IRXANCHR and the routines");
+        CHECK(kept, "IRXTERM of the old one takes none of them away");
+        CHECK(u.term_own_rc == 0 && given_back, "its own gives them back");
     }
-    CHECK(u.names > 1 && held == u.names,
-          "its own environment holds IRXANCHR and the routines");
-    CHECK(kept, "IRXTERM of the old one takes none of them away");
-    CHECK(u.term_own_rc == 0 && given_back, "its own gives them back");
     for (i = 0; i < u.names; i++)
     {
         (void)irx_svc_delete(u.name[i]);

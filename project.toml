@@ -3005,3 +3005,39 @@ members = [
   "test/ext/BINSTR",
   "test/ext/X2B",
 ]
+
+# ---------------------------------------------------------------
+# TSTDO - the header of a DO on both execution paths (rekx370#368).
+# Dual: runs natively (make test-host) and on MVS (make test-mvs).
+# ---------------------------------------------------------------
+[[test]]
+name = "TSTDO"
+rent = false
+reus = false
+sources = [
+  "test/tstdo.c",
+  "src/irx#init.c",
+  "src/irx#term.c",
+  "src/irx#stor.c",
+  "src/irx#anch.c",
+  "src/irx#svc.c",
+  "src/irx#uid.c",
+  "src/irx#msid.c",
+  "src/irx#cond.c",
+  "src/irx#emsg.c",
+  "src/irx#bif.c",
+  "src/irx#bifs.c",
+  "src/irx#io.c",
+  "asm/irxqsam.asm",
+  "src/irx#lstr.c",
+  "src/irx#tokn.c",
+  "src/irx#vpol.c",
+  "src/irx#pars.c",
+  "src/irx#ctrl.c",
+  "src/irx#exec.c",
+  "src/irx#bcom.c",
+  "src/irx#bvm.c",
+  "src/irx#bctl.c",
+  "src/irx#arith.c",
+  "asm/istso.asm",
+]

@@ -453,46 +453,6 @@ static int slot_int32_fast(const struct bc_stack_slot *slot, int allow_parse,
     return parse_int32_fast(p, len, out);
 }
 
-/* Convert a stack slot to int32.  Uses cached value when available;
- * otherwise parses the string.  Returns 0 for non-integer strings. */
-static int32_t slot_to_int32(const struct bc_stack_slot *slot)
-{
-    const unsigned char *p;
-    size_t len;
-    int32_t v = 0;
-    int neg = 0;
-    size_t i = 0;
-
-    if (slot->type_cache == IRXBC_STACK_LINTEGER)
-    {
-        return slot->int_cache;
-    }
-    p = (const unsigned char *)Lpstr(slot->str);
-    len = Llen(slot->str);
-    if (p == NULL || len == 0)
-    {
-        return 0;
-    }
-    if (p[i] == (unsigned char)'-')
-    {
-        neg = 1;
-        i++;
-    }
-    else if (p[i] == (unsigned char)'+')
-    {
-        i++;
-    }
-    for (; i < len; i++)
-    {
-        if (p[i] < (unsigned char)'0' || p[i] > (unsigned char)'9')
-        {
-            return 0; /* non-integer string — 0 iterations */
-        }
-        v = v * 10 + (int32_t)(p[i] - (unsigned char)'0');
-    }
-    return neg ? -v : v;
-}
-
 /* Format int32 into buf (no NUL terminator); return length. */
 static int i32toa(int32_t v, char *buf)
 {
@@ -694,7 +654,7 @@ static int bc_numeric_digits(struct envblock *envblock)
 
 /* Parse an Lstr as a REXX whole number into *out; returns 1 on success,
  * 0 if it is not a valid number.  Used by OP_SET_NUMERIC to validate the
- * NUMERIC DIGITS/FUZZ value at runtime.  This REPLICATES the token-walk
+ * NUMERIC DIGITS/FUZZ value at runtime and for loop counts.  This REPLICATES the token-walk
  * lstr_to_long (src/irx#pars.c) verbatim so DIGITS/FUZZ validation stays
  * bit-for-bit equivalent with kw_numeric — CON-18 freezes the token-walk
  * so the logic cannot be shared from pars.c; the two copies MUST stay in
@@ -745,6 +705,24 @@ static int vm_lstr_to_long(PLstr s, long *out)
     }
     *out = v;
     return 1;
+}
+
+/* The count of DO n and FOR.  A whole number need not be written as
+ * plain digits ("3.0", "1E1", " 2 "), so it is read as the token walk
+ * reads it.  What is no number counts as 0. */
+static int32_t slot_to_count(const struct bc_stack_slot *slot)
+{
+    long v = 0;
+
+    if (slot->type_cache == IRXBC_STACK_LINTEGER)
+    {
+        return slot->int_cache;
+    }
+    if (!vm_lstr_to_long(slot->str, &v))
+    {
+        return 0;
+    }
+    return (int32_t)v;
 }
 
 /* ================================================================== */
@@ -2734,7 +2712,7 @@ int irx_bc_execute(struct envblock *envblock,
                         }
                     }
                     sp--;
-                    count = slot_to_int32(&stack[sp]);
+                    count = slot_to_count(&stack[sp]);
                     frames[do_base + n].counter = count;
                     if (slot_set_bool(&stack[sp], alloc,
                                       count > 0) != LSTR_OK)
