@@ -19,7 +19,12 @@ libc370 = "2.3.1"
 # counts for REGION and later for the LPA (#258, #300). cc370 calls -Os
 # experimental and leaves its validation to the project; rexx370's is in
 # #258 (full suite batch + TSO, REGION ladder, production modules -Os).
-cflags = ["-std=gnu99", "-I", "include", "-Os"]
+#
+# -fno-gcse: cc370 1.6.5 generates wrong code with -Os, a test of
+# TOKF_KEYWORD is folded to 0 and the token walk no longer knows a
+# SELECT to skip (mvslovers/cc370#1062, rekx370#381).  It costs about
+# 2.5 % code.  Remove it once the build uses a cc370 with that fix.
+cflags = ["-std=gnu99", "-I", "include", "-Os", "-fno-gcse"]
 
 # Host build (`make test-host`): the dual test/*.c tests run natively for a
 # fast inner loop. lstring370 is linked from source on the host (the staged
