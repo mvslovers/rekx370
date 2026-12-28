@@ -825,6 +825,7 @@ static void test_skipped_if_select(struct envblock *env)
     both_exact(env,
                "if 0 then if 1 then say 'a'\nsay 'z1'\nsay 'z2'",
                "z1\nz2\n", "the clause behind the IF runs");
+    both_fail(env, "if 0 then if 1\nsay 'z'", "skipped IF without THEN");
 
     /* ELSE IF chain. */
     {
