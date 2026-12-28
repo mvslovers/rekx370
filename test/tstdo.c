@@ -234,6 +234,16 @@ static void test_control_phrases(struct envblock *env)
 
     loop(env, "do 1||1", "", "11 I\n");
 
+    /* A whole number need not be written as plain digits. */
+    loop(env, "n='3.0'; do i=1 to 9 for n", "", "3 4\n");
+    loop(env, "do i=1 to 5 for 1E0", "", "1 2\n");
+    loop(env, "do i=1 for 2.0", "", "2 3\n");
+    loop(env, "do i=1 for ' 2 '", "", "2 3\n");
+    loop(env, "n='3.0'; do n", "", "3 I\n");
+    loop(env, "do 1E1", "", "10 I\n");
+    loop(env, "do 2.0", "", "2 I\n");
+    loop(env, "do ' 2 '", "", "2 I\n");
+
     /* The examples of pages 36 and 37.  Those of steps that are no
      * whole numbers are moved to values without a trailing zero, which
      * the arithmetic does not keep (rekx370#267). */
