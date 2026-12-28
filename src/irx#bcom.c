@@ -225,7 +225,6 @@ enum bc_unsup_reason
 /* ================================================================== */
 
 static void bc_exp0(struct bcom_ctx *ctx);
-static void bc_expr(struct bcom_ctx *ctx);
 static void bc_stmt(struct bcom_ctx *ctx);
 static void bc_stmts_until(struct bcom_ctx *ctx, const char *stop1,
                            const char *stop2, const char *stop3);
@@ -594,18 +593,6 @@ static void bc_remark_clause(struct bcom_ctx *ctx, int idx, int inner)
         ent.depth = (uint16_t)(ent.depth + inner);
         lmap_put(ctx, &ent);
     }
-}
-
-/* True if the token at offset is a continuation-comma: a TOK_COMMA the
- * tokenizer kept (suppressing the line-ending EOC) and flagged
- * TOKF_CONTINUATION because it ended a physical line (SC28-1883-0 §3.2,
- * src/irx#tokn.c).  In a general expression context this is a blank
- * concatenation, NOT an argument separator (WP-BC-CONTCOMMA). */
-static int tok_is_cont_comma(const struct bcom_ctx *ctx, int offset)
-{
-    const struct irx_token *t = tok_at(ctx, offset);
-    return t != NULL && t->tok_type == TOK_COMMA &&
-           (t->tok_flags & TOKF_CONTINUATION) != 0;
 }
 
 static void skip_eoc(struct bcom_ctx *ctx)
@@ -1227,7 +1214,7 @@ static void bc_return_stmt(struct bcom_ctx *ctx)
         return;
     }
 
-    bc_expr(ctx);
+    bc_exp0(ctx);
     if (ctx->rc != IRXBC_OK)
     {
         return;
@@ -2333,21 +2320,6 @@ static void bc_exp8(struct bcom_ctx *ctx)
         return;
     }
 
-    /* A continuation-comma sitting where an operand is expected is a
-     * physical-line join (SC28-1883-0 §3.2): the comma ended a line
-     * mid-expression, so its introduced blank is insignificant next to
-     * the pending operator and the operand continues on the joined
-     * line.  Skip it here and read the operand.  The between-terms case
-     * (a comma separating two COMPLETE sub-expressions) never reaches
-     * this leaf — bc_exp3 breaks on the comma and bc_expr folds it into
-     * a blank concatenation instead.  Argument boundaries are handled by
-     * bc_funcall / bc_call_stmt before they descend, so a separator comma
-     * never arrives here either (GitHub #203). */
-    while (tok_is_cont_comma(ctx, 0))
-    {
-        ctx->pos++;
-    }
-
     t = tok_at(ctx, 0);
     if (t == NULL || ctx->rc != IRXBC_OK)
     {
@@ -2992,44 +2964,6 @@ static void bc_exp0(struct bcom_ctx *ctx)
     }
 }
 
-/* Compile a full expression in a general (non-argument) context.
- * Compiles the expression with bc_exp0, then folds any trailing
- * continuation-comma (a physical-line join, SC28-1883-0 §3.2) into a
- * blank concatenation with the following sub-expression — mirroring the
- * token-walk irx_pars_eval_expr (src/irx#pars.c).  A continuation-comma
- * immediately before a clause end or a sub-keyword is a bare
- * line join with nothing to concatenate: it is consumed and the fold
- * stops (matching the token-walk break conditions).
- *
- * Argument lists (CALL / function calls) deliberately do NOT use this:
- * there a comma — even a continuation-comma — stays an argument
- * separator, so bc_funcall / bc_call_stmt call bc_exp0 directly.  This
- * is the same split as the token-walk's parse_or vs irx_pars_eval_expr
- * (WP-BC-CONTCOMMA). */
-static void bc_expr(struct bcom_ctx *ctx)
-{
-    bc_exp0(ctx);
-    if (ctx->rc != IRXBC_OK)
-    {
-        return;
-    }
-
-    while (tok_is_cont_comma(ctx, 0))
-    {
-        ctx->pos++; /* consume the continuation comma */
-        if (tok_ends_clause(ctx) || is_stop_word(ctx, 0))
-        {
-            break;
-        }
-        bc_exp0(ctx);
-        if (ctx->rc != IRXBC_OK)
-        {
-            return;
-        }
-        emit_byte(ctx, OP_BCONCAT);
-    }
-}
-
 /* ================================================================== */
 /*  SAY                                                               */
 /* ================================================================== */
@@ -3043,7 +2977,7 @@ static void C_say_bc(struct bcom_ctx *ctx)
     }
     else
     {
-        bc_expr(ctx);
+        bc_exp0(ctx);
         if (ctx->rc != IRXBC_OK)
         {
             return;
@@ -3060,7 +2994,7 @@ static void C_say_bc(struct bcom_ctx *ctx)
 static void bc_condition(struct bcom_ctx *ctx)
 {
     ctx->stop_set = IRX_STOP_THEN;
-    bc_expr(ctx);
+    bc_exp0(ctx);
     ctx->stop_set = IRX_STOP_NONE;
 }
 
@@ -3286,16 +3220,8 @@ struct bc_do_ctrl
 static void bc_do_expr(struct bcom_ctx *ctx)
 {
     ctx->stop_set = IRX_STOP_DO;
-    bc_expr(ctx);
+    bc_exp0(ctx);
     ctx->stop_set = IRX_STOP_NONE;
-}
-
-static void skip_cont_commas(struct bcom_ctx *ctx)
-{
-    while (tok_is_cont_comma(ctx, 0))
-    {
-        ctx->pos++;
-    }
 }
 
 /* name = expri [TO exprt] [BY exprb] [FOR exprf], the three phrases in any
@@ -3321,7 +3247,6 @@ static void bc_do_control(struct bcom_ctx *ctx, struct bc_do_ctrl *c)
         const char *suffix;
         int *sym;
 
-        skip_cont_commas(ctx);
         if (c->lim < 0 && tok_kw(ctx, 0, "TO"))
         {
             sym = &c->lim;
@@ -3373,7 +3298,6 @@ static void C_do_bc(struct bcom_ctx *ctx)
 
     /* ---- Parse DO header ------------------------------------------ */
 
-    skip_cont_commas(ctx);
     if (tok_ends_clause(ctx))
     {
         loop_type = BCTL_DO_BLOCK; /* bare DO — simple group, execute once */
@@ -3407,7 +3331,6 @@ static void C_do_bc(struct bcom_ctx *ctx)
         }
 
         /* The conditional phrase may follow every repetitor (p.38). */
-        skip_cont_commas(ctx);
         if (tok_kw(ctx, 0, "WHILE"))
         {
             has_while = 1;
@@ -3751,7 +3674,7 @@ static void bc_trace_stmt(struct bcom_ctx *ctx)
             BC_FAIL_UNSUP(ctx, BC_UNSUP_TRACE_VALUE);
             return;
         }
-        bc_expr(ctx);
+        bc_exp0(ctx);
         if (ctx->rc != IRXBC_OK)
         {
             return;
@@ -3829,7 +3752,7 @@ static void bc_trace_stmt(struct bcom_ctx *ctx)
  * CMD_ENV_CURRENT the one in effect. */
 static void bc_command(struct bcom_ctx *ctx, int env_sym)
 {
-    bc_expr(ctx);
+    bc_exp0(ctx);
     if (ctx->rc != IRXBC_OK)
     {
         return;
@@ -3957,10 +3880,6 @@ static void bc_upper_stmt(struct bcom_ctx *ctx)
     ctx->pos++; /* consume UPPER */
     while (ctx->rc == IRXBC_OK)
     {
-        while (tok_is_cont_comma(ctx, 0))
-        {
-            ctx->pos++;
-        }
         if (tok_ends_clause(ctx) && names > 0)
         {
             return;
@@ -3984,7 +3903,7 @@ static void bc_stack_stmt(struct bcom_ctx *ctx, int has_expr)
     ctx->pos++; /* consume PUSH, QUEUE or PULL */
     if (has_expr && !tok_ends_clause(ctx))
     {
-        bc_expr(ctx);
+        bc_exp0(ctx);
         if (ctx->rc != IRXBC_OK)
         {
             return;
@@ -4004,7 +3923,7 @@ static void bc_stack_stmt(struct bcom_ctx *ctx, int has_expr)
 /*    ADDRESS             → OP_ADDRESS_TOGGLE                         */
 /*    ADDRESS VALUE expr  → bc_exp0 + OP_ADDRESS_VALUE                */
 /*    ADDRESS env         → OP_ADDRESS_SET sym_idx:u16                */
-/*    ADDRESS env cmd     → bc_expr + OP_COMMAND env_sym:u16          */
+/*    ADDRESS env cmd     → bc_exp0 + OP_COMMAND env_sym:u16          */
 /* ================================================================== */
 
 static void bc_address_stmt(struct bcom_ctx *ctx)
@@ -4029,7 +3948,7 @@ static void bc_address_stmt(struct bcom_ctx *ctx)
             BC_FAIL_UNSUP(ctx, BC_UNSUP_ADDRESS_VALUE);
             return;
         }
-        bc_expr(ctx);
+        bc_exp0(ctx);
         if (ctx->rc != IRXBC_OK)
         {
             return;
@@ -4082,8 +4001,8 @@ static void bc_address_stmt(struct bcom_ctx *ctx)
 /*  bc_numeric_stmt — NUMERIC statement compiler (WP-BC-NUMERIC)      */
 /*                                                                    */
 /*  Forms (matching the token-walk kw_numeric, src/irx#pars.c):       */
-/*    NUMERIC DIGITS expr      → bc_expr + OP_SET_NUMERIC NUMSUB_DIGITS */
-/*    NUMERIC FUZZ expr        → bc_expr + OP_SET_NUMERIC NUMSUB_FUZZ   */
+/*    NUMERIC DIGITS expr      → bc_exp0 + OP_SET_NUMERIC NUMSUB_DIGITS */
+/*    NUMERIC FUZZ expr        → bc_exp0 + OP_SET_NUMERIC NUMSUB_FUZZ   */
 /*    NUMERIC FORM SCIENTIFIC  → OP_SET_NUMERIC NUMSUB_FORM_SCI         */
 /*    NUMERIC FORM ENGINEERING → OP_SET_NUMERIC NUMSUB_FORM_ENG         */
 /*                                                                    */
@@ -4114,7 +4033,7 @@ static void bc_numeric_stmt(struct bcom_ctx *ctx)
             BC_FAIL_UNSUP(ctx, BC_UNSUP_NUMERIC_FORM);
             return;
         }
-        bc_expr(ctx);
+        bc_exp0(ctx);
         if (ctx->rc != IRXBC_OK)
         {
             return;
@@ -4284,7 +4203,7 @@ static void bc_signal_stmt(struct bcom_ctx *ctx)
     if (tok_kw(ctx, 0, "VALUE"))
     {
         ctx->pos++; /* consume VALUE */
-        bc_expr(ctx);
+        bc_exp0(ctx);
         if (ctx->rc != IRXBC_OK)
         {
             return;
@@ -4455,7 +4374,7 @@ static void bc_stmt(struct bcom_ctx *ctx)
                 return;
             }
             ctx->pos += 2; /* consume compound-symbol + '=' */
-            bc_expr(ctx);
+            bc_exp0(ctx);
             if (ctx->rc != IRXBC_OK)
             {
                 return;
@@ -4474,7 +4393,7 @@ static void bc_stmt(struct bcom_ctx *ctx)
                 return;
             }
             ctx->pos += 2;
-            bc_expr(ctx);
+            bc_exp0(ctx);
             if (ctx->rc != IRXBC_OK)
             {
                 return;
@@ -4496,7 +4415,7 @@ static void bc_stmt(struct bcom_ctx *ctx)
         }
         else
         {
-            bc_expr(ctx);
+            bc_exp0(ctx);
             if (ctx->rc != IRXBC_OK)
             {
                 return;

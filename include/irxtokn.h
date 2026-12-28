@@ -52,7 +52,6 @@
 #define TOKF_COMPOUND  0x02 /* SYMBOL is a compound (has a dot)    */
 #define TOKF_CONSTANT  0x04 /* SYMBOL is a constant (starts digit  */
 /* or '.')                             */
-#define TOKF_CONTINUATION 0x08 /* COMMA suppressed an EOC (SC28-1883-0 §3.2) */
 #define TOKF_KEYWORD      0x10 /* SYMBOL matches a keyword or context-sensitive    \
                                 * keyword name — stamped at tokenize time so the \
                                 * parser can fast-reject non-keywords without a    \

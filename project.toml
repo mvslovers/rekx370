@@ -1939,11 +1939,10 @@ sources = [
 
 # ---------------------------------------------------------------
 # TSTBCONT - WP-BC-CONTCOMMA: trailing-comma line continuation.
-# Verifies that a multi-line clause joined by a trailing comma
-# (TOKF_CONTINUATION) compiles on the bytecode path (no token-walk
-# fallback): in expression context the continuation comma is a blank
-# concatenation, while in a CALL/function-call argument list a comma
-# stays an argument separator.
+# Verifies that a clause continued by a comma at the end of a line reads
+# like one line on both execution paths, in expressions and in argument
+# lists (SC28-1883-0 p.12; the tokenizer drops the comma), and that it
+# compiles without a token-walk fallback.
 #
 # Invocation:
 #   TSO    :  CALL 'hlq.LOAD(TSTBCONT)'

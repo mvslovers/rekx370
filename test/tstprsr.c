@@ -620,12 +620,15 @@ static void test_cont_ac6_three_parts(void)
     vpool_destroy(pool);
 }
 
-/* AC8: function call args continued over multiple lines (regression).
- *   result = substr('hello',
- *     1,
+/* AC8: function call args continued over multiple lines.  The comma
+ * that ends a line continues the clause and is a blank (SC28-1883-0
+ * p.12); it takes a second comma to separate two arguments there.
+ *   one = length(1,         one argument "1 2"  -> ONE = "3"
+ *     2)
+ *   result = substr('hello',,
+ *     1,,                   three arguments     -> RESULT = "hel"
  *     3)
- * Each comma is an argument separator, NOT a continuation.
- * Expected: RESULT = "hel" */
+ */
 static void test_cont_ac8_func_call_regression(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
@@ -636,11 +639,14 @@ static void test_cont_ac8_func_call_regression(void)
 
     CHECK(irxinit(NULL, &env) == 0, "irxinit OK");
     rc = run_source_env(a, pool,
-                        "result = substr('hello',\n"
-                        "  1,\n"
+                        "one = length(1,\n"
+                        "  2)\n"
+                        "result = substr('hello',,\n"
+                        "  1,,\n"
                         "  3)\n",
                         env);
     CHECK(rc == IRXPARS_OK, "parse OK");
+    CHECK(get_var_eq(a, pool, "ONE", "3"), "ONE = '3' (one argument)");
     CHECK(get_var_eq(a, pool, "RESULT", "hel"), "RESULT = 'hel'");
     if (env != NULL)
     {

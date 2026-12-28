@@ -200,19 +200,26 @@ A clause ends at:
 - End of line — implicit clause end (unless continuation)
 - End of source
 
-**Continuation:** A comma at the end of a clause (possibly followed
-by whitespace or comments, then newline) means the clause continues
-on the next line:
+**Continuation:** A comma that is the last noncomment token on a line
+means the clause continues on the next line, and the comma is replaced
+by a blank (SC28-1883-0 p.12):
 
 ```rexx
 say 'hello',      /* continues */
     'world'
 ```
 
-The tokenizer should:
-1. Emit `TOK_COMMA` for the comma
-2. NOT emit `TOK_EOC` for the line end
-3. Continue tokenizing the next line as part of the same clause
+The tokenizer:
+1. Takes the comma back out of the token stream
+2. Does not emit `TOK_EOC` for the line end
+3. Keeps the clause open until the next token, over blank and
+   comment-only lines
+
+The parsers never see a continuation comma; the two parts read like one
+line. This holds in argument lists and PARSE templates too: there a
+second comma (`,,`, or one at the start of the next line) is the
+separator. The end of the source ends the last line in the same way. A
+line break inside a comment is not a line end.
 
 **Semicolons in comments or strings** do not end clauses.
 

@@ -27,8 +27,7 @@ General notes
 - **Harness workarounds (not cases).** Values computed under a reduced
   NUMERIC setting are stored in a variable, the setting is restored, and
   only then is the helper called (NUMERIC settings are inherited by the
-  helper, `fails + 1` would otherwise be rounded). No line ends in `,,`
-  (rexx370 passes an extra empty argument there); a long operand is put
+  helper, `fails + 1` would otherwise be rounded). A long operand is put
   into a variable first (FORMAT 96).
 - **Splits.** FORMAT with blanks around the sign (`' - 12.73'`) ends the
   exec in rexx370 today, so those three cases live in FORMATBL. A negative

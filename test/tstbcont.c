@@ -1,31 +1,22 @@
 /* ------------------------------------------------------------------ */
 /*  tstbcont.c - WP-BC-CONTCOMMA: trailing-comma line continuation     */
 /*                                                                    */
-/*  The tokenizer keeps the trailing comma that ends a physical line   */
-/*  (suppressing only the EOC) and marks it TOKF_CONTINUATION, so the  */
-/*  parser can tell a continuation-comma from an argument separator    */
-/*  (src/irx#tokn.c).  Before WP-BC-CONTCOMMA the bytecode compiler    */
-/*  never inspected the flag: the marked comma reached the bc_stmt     */
-/*  catch-all → BC_UNSUP_STATEMENT → whole-program token-walk          */
-/*  fallback.  This was REXXCPS line 166-167.                          */
+/*  A comma that is the last token on a line continues the clause and */
+/*  is functionally replaced by a blank (SC28-1883-0 p.12).  The      */
+/*  tokenizer drops it (src/irx#tokn.c), so neither execution path    */
+/*  sees it: a clause reads the same as if it stood on one line, in   */
+/*  every context, argument lists included.                           */
 /*                                                                    */
-/*  The compiler now treats a TOKF_CONTINUATION comma in a general     */
-/*  expression context (SAY, IF/WHEN condition, assignment RHS,        */
-/*  RETURN, EXIT, the *_VALUE forms) as a blank concatenation with the */
-/*  following sub-expression — mirroring the token-walk                */
-/*  irx_pars_eval_expr.  In an argument list (CALL / function call) a  */
-/*  comma stays an argument separator, with or without the flag.       */
-/*                                                                    */
-/*  This test verifies:                                               */
-/*    1. multi-line clauses joined by a trailing comma compile and RUN */
-/*       on the bytecode path WITHOUT falling back;                    */
-/*    2. they produce output identical to the token-walk (CON-18);     */
-/*    3. a continuation-comma is a BLANK concatenation ("1 2"), not    */
-/*       "12" and not a literal comma;                                 */
-/*    4. a comma in an argument list stays an argument separator,      */
-/*       whether or not it carries the continuation flag;              */
-/*    5. the REXXCPS line-166 clause shape compiles on the bytecode    */
-/*       path.                                                         */
+/*  This test verifies, on the compiled path and on the token walk:   */
+/*    1. multi-line clauses compile and RUN on the bytecode path      */
+/*       WITHOUT falling back;                                        */
+/*    2. both paths print the same, expected output (CON-18);         */
+/*    3. the continuation is a BLANK ("1 2"), not "12";               */
+/*    4. an operator may follow or precede the continuation;          */
+/*    5. a comma in an argument list separates arguments only when    */
+/*       another token follows it on the same logical clause;         */
+/*    6. the REXXCPS line-166 clause shape compiles on the bytecode   */
+/*       path.                                                        */
 /*                                                                    */
 /*  Cross-compile build (Linux/gcc):                                  */
 /*    LSTR="-I contrib/lstring370-0.1.0-dev/include"                  */
@@ -300,36 +291,89 @@ static void test_other_expr_continuation(struct envblock *env)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Argument lists: a comma stays an argument separator, with or       */
-/*  without the continuation flag.  This is the abgrenzung to the      */
-/*  expression-context blank-concatenation above.                      */
+/*  both: the token walk and the bytecode path print `expected`, the  */
+/*  latter without a fallback.                                        */
 /* ------------------------------------------------------------------ */
 
-static void test_arg_separator_preserved(struct envblock *env)
+static void both(struct envblock *env, const char *src,
+                 const char *expected, const char *tag)
 {
-    printf("\n[comma stays an argument separator in CALL]\n");
+    equiv(env, src, tag);
+    no_fallback(env, src, expected, tag);
+}
 
-    /* Plain (non-continuation) comma: two arguments. */
-    equiv(env, "call sub 1, 2\nexit\n"
-               "sub: say arg(); return",
-          "CALL 1, 2 -> arg()=2");
-    no_fallback(env, "call sub 1, 2\nexit\n"
-                     "sub: say arg(); return",
-                "2\n", "CALL plain comma -> 2 args");
+/* ------------------------------------------------------------------ */
+/*  Continuation in front of an operator (rekx370#377).               */
+/* ------------------------------------------------------------------ */
 
-    /* Continuation comma in a CALL arg list: STILL two arguments —
-     * the flag does not turn it into a blank concatenation here. */
-    equiv(env, "call sub 1,\n    2\nexit\n"
-               "sub: say arg(); return",
-          "CALL 1,<nl>2 -> arg()=2");
-    no_fallback(env, "call sub 1,\n    2\nexit\n"
-                     "sub: say arg(); return",
-                "2\n", "CALL continuation comma -> still 2 args");
+static void test_operator_on_next_line(struct envblock *env)
+{
+    printf("\n[continuation in front of an operator]\n");
 
-    /* And the argument values survive intact across the continuation. */
-    no_fallback(env, "call sub 'a',\n    'b'\nexit\n"
-                     "sub: say arg(1) arg(2); return",
-                "a b\n", "CALL continuation comma -> args 'a' and 'b'");
+    both(env, "a=1,\n + 2\nsay a", "3\n", "a=1,<nl>+ 2");
+    both(env, "x=1\nif x<9,\n & x<2 then say \"y\"", "y\n",
+         "IF x<9,<nl>& x<2");
+    both(env, "x=1\nif x=2,\n | x=1 then say \"y\"", "y\n",
+         "IF x=2,<nl>| x=1");
+    both(env, "x=1\nif x,\n = 1 then say \"y\"", "y\n", "IF x,<nl>= 1");
+    both(env, "a=\"p\",\n || \"q\"\nsay a", "pq\n", "a=\"p\",<nl>|| \"q\"");
+    both(env, "x=(1,\n + 2)\nsay x", "3\n", "x=(1,<nl>+ 2)");
+}
+
+/* ------------------------------------------------------------------ */
+/*  Argument lists: only a comma that something follows on the same   */
+/*  logical clause separates arguments (rekx370#274, #377).           */
+/* ------------------------------------------------------------------ */
+
+#define SHOW_ARGS "\nexit\nsub: say arg() \"<\"arg(1)\"><\"arg(2)\"><\"arg(3)\">\"; return"
+
+static void test_argument_lists(struct envblock *env)
+{
+    printf("\n[commas and continuation in argument lists]\n");
+
+    /* A comma inside the line separates arguments. */
+    both(env, "call sub 1, 2" SHOW_ARGS, "2 <1><2><>\n", "CALL 1, 2");
+
+    /* The comma at the end of the line only continues. */
+    both(env, "call sub 1,\n 2" SHOW_ARGS, "1 <1 2><><>\n", "CALL 1,<nl>2");
+
+    /* rekx370#274: separator, then continuation. */
+    both(env, "call sub 1, 'a',,\n  'b'" SHOW_ARGS, "3 <1><a><b>\n",
+         "CALL 1, 'a',,<nl>'b'");
+    both(env, "call sub 1,,\n 2" SHOW_ARGS, "2 <1><2><>\n", "CALL 1,,<nl>2");
+
+    /* Continuation, then separator at the start of the next line. */
+    both(env, "call sub 1,\n ,2" SHOW_ARGS, "2 <1><2><>\n", "CALL 1,<nl>,2");
+
+    /* The same in function calls. */
+    both(env, "say max(1,,\n 2)", "2\n", "max(1,,<nl>2)");
+    both(env, "say length('ab',\n 'c')", "4\n", "length('ab',<nl>'c')");
+    both(env, "say substr('hello',,\n 2,,\n 3)", "ell\n",
+         "substr('hello',,<nl>2,,<nl>3)");
+
+    /* A '(' on the next line does not make a function call. */
+    both(env, "f='F'; x='X'\nsay f,\n(x)", "F X\n", "f,<nl>(x)");
+
+    /* A PARSE template is continued like any other clause. */
+    both(env, "call sub 'p q', 'r'\nexit\n"
+              "sub: arg v,\n w\nsay \"<\"v\"><\"w\">\"; return",
+         "<P><Q>\n", "ARG v,<nl>w");
+}
+
+/* ------------------------------------------------------------------ */
+/*  What may stand between the comma and the rest of the clause.      */
+/* ------------------------------------------------------------------ */
+
+static void test_between_the_lines(struct envblock *env)
+{
+    printf("\n[blank lines, comments and end of source]\n");
+
+    both(env, "say 1,\n\n 2", "1 2\n", "blank line after the comma");
+    both(env, "say 1,\n/* note */\n 2", "1 2\n",
+         "comment line after the comma");
+    both(env, "say 1, /* note */\n 2", "1 2\n", "comment behind the comma");
+    both(env, "say 1,", "1\n", "comma is the last character");
+    both(env, "say 1,\n", "1\n", "comma ends the last line");
 }
 
 /* ------------------------------------------------------------------ */
@@ -434,7 +478,9 @@ int main(void)
     test_say_continuation(env);
     test_other_expr_continuation(env);
     test_operator_continuation(env);
-    test_arg_separator_preserved(env);
+    test_operator_on_next_line(env);
+    test_argument_lists(env);
+    test_between_the_lines(env);
     test_rexxcps_shape(env);
 
     irxterm(env);

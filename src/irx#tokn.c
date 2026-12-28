@@ -33,6 +33,8 @@ struct tok_ctx
     int pos;         /* byte offset into src         */
     int line;        /* 1-based, current position    */
     int col;         /* 1-based, current position    */
+    int continued;   /* a continuation comma was dropped and no
+                      * token has followed it yet */
 
     struct irx_token *tokens; /* grown array                  */
     int tok_count;            /* live entries                 */
@@ -314,6 +316,7 @@ static int emit(struct tok_ctx *ctx,
         }
     }
     t = &ctx->tokens[ctx->tok_count++];
+    ctx->continued = 0;
     t->tok_type = type;
     t->tok_flags = flags;
     t->tok_col = (short)start_col;
@@ -435,30 +438,38 @@ static int skip_inline_ws(struct tok_ctx *ctx)
 /* ------------------------------------------------------------------ */
 /*  Clause terminator emission with continuation support              */
 /*                                                                    */
-/*  Per SC28-1883-0: a trailing comma before a line end is a          */
-/*  continuation; the comma is dropped and the newline is not a       */
-/*  clause terminator. We detect this after-the-fact: if the last     */
-/*  emitted token is TOK_COMMA and the current newline follows only   */
-/*  whitespace and comments, retract the comma and skip the EOC.      */
+/*  Per SC28-1883-0 p.12: a comma that is the last noncomment token   */
+/*  on a line continues the clause and is functionally replaced by a  */
+/*  blank.  The line end is only known after the comma was emitted,   */
+/*  so the comma is taken back out of the token stream and no         */
+/*  TOK_EOC is written.  The parsers never see it.  The clause stays  */
+/*  open until the next token, over blank and comment-only lines.     */
 /* ------------------------------------------------------------------ */
+
+static int drop_continuation_comma(struct tok_ctx *ctx)
+{
+    if (ctx->tok_count == 0 ||
+        ctx->tokens[ctx->tok_count - 1].tok_type != TOK_COMMA)
+    {
+        return 0;
+    }
+    ctx->tok_count--;
+    ctx->continued = 1;
+    return 1;
+}
 
 static int emit_eoc(struct tok_ctx *ctx, int at_line, int at_col)
 {
+    /* A continued clause takes no terminator, and a second comma in
+     * front of it is not a continuation: it stays. */
+    if (ctx->continued || drop_continuation_comma(ctx))
+    {
+        return 0;
+    }
     /* Suppress EOC at the very start of the stream (leading blank
      * lines / leading comments produce no clause). */
     if (ctx->tok_count == 0)
     {
-        return 0;
-    }
-    if (ctx->tokens[ctx->tok_count - 1].tok_type == TOK_COMMA)
-    {
-        /* Continuation: keep the comma (it is also the argument
-         * separator in CALL / function-call contexts) and suppress
-         * the EOC only. Per SC28-1883-0 Chapter 2: "A clause is
-         * ended by the end of a line that is not immediately
-         * preceded by a comma." Mark it so the parser can distinguish
-         * a continuation-comma from a real argument-separator. */
-        ctx->tokens[ctx->tok_count - 1].tok_flags |= TOKF_CONTINUATION;
         return 0;
     }
     /* Collapse multiple consecutive EOCs. */
@@ -884,6 +895,12 @@ static int tokenize(struct tok_ctx *ctx)
         {
             return 20;
         }
+    }
+
+    /* The end of the source ends its last line, too. */
+    if (!ctx->continued)
+    {
+        drop_continuation_comma(ctx);
     }
 
     /* Ensure clause terminates. */

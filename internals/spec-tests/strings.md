@@ -24,9 +24,8 @@ cases still run:
 - `TRANSLAT` (hex-free) and `TRANSLHX` (hex strings), both TRANSLATE p.104
 - `XRANGE` (hex-free) and `XRANGEHX` (hex strings), both p.108
 
-Harness note: no line ends in `,,` (an argument separator followed by a
-continuation comma passes an extra empty argument in rexx370); long
-expected values are assigned to `want` on a setup line instead.
+Harness note: long expected values are assigned to `want` on a setup
+line.
 
 ## BREXX files covered
 
