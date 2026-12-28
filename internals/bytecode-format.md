@@ -235,8 +235,10 @@ exit:
 
 - The phrases of a controlled loop are evaluated in the order written,
   before the variable is set.  TO and BY are held in hidden variables named
-  after the DO (`__DO<serial>_LIM`, `_STP`, `_FOR`), so a routine without
-  PROCEDURE cannot reach the limit of its caller's loop.
+  after the DO (`__DO<serial>_LIM`, `_STP`, `_FOR`), so two different loops
+  never share them, also in a routine without PROCEDURE, which shares the
+  variables of its caller.  A routine that calls itself from inside such a
+  loop runs the same DO again and overwrites its limit and step (#378).
 - Without BY the step is the constant 1 and the TO test is `var <= limit`.
   With BY it is `(step >= 0 & var <= limit) | (step < 0 & var >= limit)`.
 - `n` is the loop's static nesting depth. `do_base` belongs to the active call: an

@@ -855,8 +855,10 @@ static void emit_load(struct bcom_ctx *ctx, int si)
 #define BCOM_DO_SYM_LEN 24
 
 /* Build a compiler-generated DO loop symbol: __DO<serial>_<suffix>.  Every
- * DO has names of its own: a routine without PROCEDURE shares the variables
- * of its caller, and its loops must not reach the caller's limit. */
+ * DO has names of its own, so two different loops never share them, also in
+ * a routine without PROCEDURE, which shares the variables of its caller.  A
+ * routine that calls itself runs the same DO again and overwrites its limit
+ * and step (rekx370#378). */
 static void make_do_sym(char *buf, int serial, const char *suffix)
 {
     snprintf(buf, BCOM_DO_SYM_LEN, "__DO%d_%s", serial, suffix);
