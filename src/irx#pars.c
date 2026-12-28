@@ -695,28 +695,45 @@ static void skip_to_clause_end(struct irx_parser *p)
     }
 }
 
-/* Skip one complete instruction (simple clause or DO/SELECT block).
- * On entry, tok_pos should point at the first token of the instruction
- * (leading EOC tokens are consumed first).
- * On return, tok_pos points to the first terminator after the
- * instruction (i.e., the caller should then consume trailing EOC). */
-static int skip_instruction(struct irx_parser *p)
+static void skip_eoc(struct irx_parser *p)
 {
-    const struct irx_token *t;
-
-    /* Eat leading EOC */
     while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
     {
         advance_tok(p);
     }
+}
 
-    t = cur_tok(p);
-    if (t == NULL || t->tok_type == TOK_EOF)
+static void skip_terminators(struct irx_parser *p)
+{
+    while (cur_tok(p) != NULL &&
+           (cur_tok(p)->tok_type == TOK_EOC ||
+            cur_tok(p)->tok_type == TOK_SEMICOLON))
     {
-        return IRXPARS_OK;
+        advance_tok(p);
     }
+}
 
-    /* DO or SELECT block: jump to token after matching END */
+/* Skip the condition of an IF, up to and including its THEN.  THEN may
+ * stand on a following line. */
+static int skip_if_condition(struct irx_parser *p)
+{
+    while (!tok_ends_clause(cur_tok(p)) && !sym_matches(cur_tok(p), "THEN"))
+    {
+        advance_tok(p);
+    }
+    skip_terminators(p);
+    if (!sym_matches(cur_tok(p), "THEN"))
+    {
+        return fail(p, IRXPARS_SYNTAX);
+    }
+    advance_tok(p);
+    return IRXPARS_OK;
+}
+
+/* Skip one instruction that is neither an IF nor starts with one: a
+ * DO/SELECT block or a simple clause. */
+static int skip_block_or_clause(struct irx_parser *p)
+{
     if (tok_is_kw(p, p->tok_pos, "DO") ||
         tok_is_kw(p, p->tok_pos, "SELECT"))
     {
@@ -731,6 +748,64 @@ static int skip_instruction(struct irx_parser *p)
 
     skip_to_clause_end(p);
     return IRXPARS_OK;
+}
+
+/* Skip one complete instruction: a simple clause, a DO/SELECT block or
+ * an IF with its THEN and ELSE instructions.
+ * On entry, tok_pos should point at the first token of the instruction
+ * (leading EOC tokens are consumed first).
+ * On return, tok_pos points to the first terminator after the
+ * instruction (i.e., the caller should then consume trailing EOC).
+ *
+ * Nested IFs are counted, not recursed into: open_ifs is the number of
+ * IFs an ELSE can still belong to. */
+static int skip_instruction(struct irx_parser *p)
+{
+    int open_ifs = 0;
+
+    for (;;)
+    {
+        const struct irx_token *t;
+        int end_pos;
+        int rc;
+
+        skip_eoc(p);
+
+        t = cur_tok(p);
+        if (t == NULL || t->tok_type == TOK_EOF)
+        {
+            return IRXPARS_OK;
+        }
+
+        if (tok_is_kw(p, p->tok_pos, "IF"))
+        {
+            advance_tok(p);
+            rc = skip_if_condition(p);
+            if (rc != IRXPARS_OK)
+            {
+                return rc;
+            }
+            open_ifs++;
+            continue;
+        }
+
+        rc = skip_block_or_clause(p);
+        if (rc != IRXPARS_OK || open_ifs == 0)
+        {
+            return rc;
+        }
+
+        /* An ELSE belongs to the innermost IF that is still open. */
+        end_pos = p->tok_pos;
+        skip_terminators(p);
+        if (!tok_is_kw(p, p->tok_pos, "ELSE"))
+        {
+            p->tok_pos = end_pos;
+            return IRXPARS_OK;
+        }
+        advance_tok(p);
+        open_ifs--;
+    }
 }
 
 /* ------------------------------------------------------------------ */
