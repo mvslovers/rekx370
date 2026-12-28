@@ -348,17 +348,32 @@ static void test_continuation(void)
 
     rc = run(src, &toks, &n, &err);
     CHECK(rc == 0, "tokenizer returns 0");
-    /* Comma stays (argument separator), only EOC suppressed:
-     * SYM STR COMMA STR EOC EOF = 6 */
-    CHECK(n == 6, "6 tokens (comma kept, EOC suppressed)");
-    if (n >= 5)
+    /* The comma and the EOC are both gone: SYM STR STR EOC EOF = 5 */
+    CHECK(n == 5, "5 tokens (comma dropped, EOC suppressed)");
+    if (n >= 4)
     {
         CHECK(toks[0].tok_type == TOK_SYMBOL, "[0] SYMBOL say");
         CHECK(toks[1].tok_type == TOK_STRING, "[1] STRING 'a'");
-        CHECK(toks[2].tok_type == TOK_COMMA, "[2] COMMA (kept for parser)");
-        CHECK(toks[3].tok_type == TOK_STRING, "[3] STRING 'b'");
-        CHECK(toks[4].tok_type == TOK_EOC, "[4] EOC");
+        CHECK(toks[2].tok_type == TOK_STRING, "[2] STRING 'b'");
+        CHECK(toks[3].tok_type == TOK_EOC, "[3] EOC");
     }
+    irx_tokn_free(NULL, toks, n);
+
+    /* Only the last comma of a line continues it; blank and comment
+     * lines behind it do not take the one in front:
+     * SYM SYM NUM COMMA NUM EOC EOF = 7 */
+    rc = run("call s 1,,\n\n/* c */\n2\n", &toks, &n, &err);
+    CHECK(rc == 0 && n == 7, "one comma left of ',,' at a line end");
+    if (n == 7)
+    {
+        CHECK(toks[3].tok_type == TOK_COMMA, "[3] COMMA (separator)");
+        CHECK(toks[4].tok_type == TOK_NUMBER, "[4] NUMBER 2");
+    }
+    irx_tokn_free(NULL, toks, n);
+
+    /* The end of the source ends the last line: SYM NUM EOC EOF = 4 */
+    rc = run("say 1,", &toks, &n, &err);
+    CHECK(rc == 0 && n == 4, "comma at the end of the source is dropped");
     irx_tokn_free(NULL, toks, n);
 }
 

@@ -12,7 +12,7 @@ General rules used for derived values (p.77, "General notes on the built-in func
 
 BREXX source: `brexx370/test/delword.rexx`
 
-Setup before case 5: `s = 'Med lov skal land bygges'` (a line with the literal inline would exceed 72 characters, and a `,,` continuation is mis-parsed by rexx370 today, see the note at the end).
+Setup before case 5: `s = 'Med lov skal land bygges'` (a line with the literal inline would exceed 72 characters).
 
 | # | expression | expected | spec | source | BREXX said | note |
 |---|---|---|---|---|---|---|
@@ -264,6 +264,5 @@ Dropped:
 
 ## Notes
 
-- Continuation (p.12: "The comma is functionally replaced by a blank"): `call t 7, f(x),,` followed by the expected value on the next line must pass three arguments. rexx370 (2026-09-30, both paths) passes four, the third one empty, so the members avoid `,,` continuations and use the setup variable `s` in DELWORD instead.
 - Host run 2026-09-30 (bytecode and token-walk alike): all members pass except DELWORD cases 2, 5 and 9. rexx370 drops the blanks in front of the nth word: `delword('Now is the time ',3)` returns `'Now is'`, the manual example says `'Now is '`.
 - Ambiguity: WORDPOS with a phrase that contains no words is not settled by the 1988 text (dropped, see WORDPOS).

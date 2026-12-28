@@ -42,8 +42,6 @@ and the cases whose specified outcome is an error.
 - **Helpers read `arg(n)`, never `parse arg`.** Until #332 rexx370 stripped
   the leading blanks of the last PARSE variable, so `parse arg` made
   leading-blank cases pass falsely; `arg(n)` stays, it cannot.
-- **No line ends in `,,`**: that passes an extra empty argument (#274). The
-  one exception is ARG case 32, which tests exactly that.
 - **Lines of at most 72 columns, ASCII only**: the execs are FB 80 members on
   MVS.
 - **An exec stops at its first runtime error** until SIGNAL ON SYNTAX works

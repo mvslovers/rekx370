@@ -10,7 +10,7 @@ Conventions: byte-valued results (BIT*, D2C, most X2C) are compared as `c2x(resu
 
 Splits: `C2DODD` and `C2XODD` hold the cases whose argument is a hex string with an odd number of digits (`'a'x`, `'101'x`, valid by p.9). On the host today such a literal stops the whole exec before its first clause (run_rc 21), so they are kept apart from `C2D` / `C2X`. In `X2D` the two prefix-plus cases (`x2d(+1E+2)`, `x2d(+.1E2)`) are placed last for the same reason (runtime death).
 
-Harness workaround (not a case): no call line ends in `,,` (argument separator plus continuation). rexx370 passes an extra empty argument for that form today, so every call stays on one line of at most 72 columns and long values go into a setup variable (`hx` in `X2D`).
+Harness note: every call stays on one line of at most 72 columns and long values go into a setup variable (`hx` in `X2D`).
 
 BREXX test files owned by this group: bitand, bitor, bitxor, c2d, c2x, d2c, d2x, datatyp, x2c, x2d (sources below), b2x, x2b (dropped, see the end).
 

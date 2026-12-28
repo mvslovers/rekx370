@@ -6,7 +6,7 @@ Forward-looking development plan. This is the **single source of truth** for
 database; this file orders the open work into strategic axes and is kept current
 as phases complete.
 
-Last updated: 2026-12-27
+Last updated: 2026-12-28
 
 ---
 
@@ -440,8 +440,8 @@ Candidates to verify (not a committed work list until inventoried):
 
 - **SC28-1883-0 conformance suite** (#261) — `test/spec/` + `TSTSPEC`, about
   1,500 checks whose expected values are checked against the 1988 manual
-  (`internals/spec-tests/`). 36 of 84 execs pass (host, 2026-10-05; PARSE1
-  since #332); the other 48 are listed as known failures with their defect
+  (`internals/spec-tests/`). 37 of 84 execs pass (host, 2026-12-28; PARSE1
+  since #332, ARG since #274); the other 47 are listed as known failures with their defect
   issues (#262-#283), so a fix shows up as XPASS.
   The spec-completeness work of Axis 3 can be driven from that list.
 - **MBT issue #33** — first-class test support in the build tool. The practical

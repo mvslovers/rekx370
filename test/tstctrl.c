@@ -1005,12 +1005,14 @@ static void test_cf35_cont_do_by(void)
     vpool_destroy(pool);
 }
 
-/* CF#36 (AC9): CALL with multi-line args (regression — each comma is
- * still an argument separator, NOT continuation blank-concat).
- *   call substr 'hello',
- *     1,
+/* CF#36 (AC9): CALL with multi-line args.  The comma that ends a line
+ * is a blank (SC28-1883-0 p.12), a second one separates the arguments.
+ *   call length 1,          one argument "1 2"  -> RESULT = '3'
+ *     2
+ *   call substr 'hello',,
+ *     1,,                   three arguments     -> RESULT = 'hel'
  *     3
- * Expected: RESULT = 'hel' */
+ */
 static void test_cf36_cont_call_regression(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
@@ -1021,8 +1023,15 @@ static void test_cf36_cont_call_regression(void)
 
     CHECK(irxinit(NULL, &env) == 0, "irxinit OK");
     rc = run_source_env(a, pool,
-                        "call substr 'hello',\n"
-                        "  1,\n"
+                        "call length 1,\n"
+                        "  2\n",
+                        env);
+    CHECK(rc == IRXPARS_OK, "parse OK");
+    CHECK(get_var_eq(a, pool, "RESULT", "3"), "RESULT = '3' (one argument)");
+
+    rc = run_source_env(a, pool,
+                        "call substr 'hello',,\n"
+                        "  1,,\n"
                         "  3\n",
                         env);
     CHECK(rc == IRXPARS_OK, "parse OK");

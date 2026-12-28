@@ -1104,17 +1104,6 @@ static int kw_exit(struct irx_parser *p)
 /*  DO [repetitor] [conditional] ... END                              */
 /* ------------------------------------------------------------------ */
 
-/* Step over the continuation commas in front of a sub-keyword
- * (SC28-1883-0 §3.2). */
-static void skip_cont_commas(struct irx_parser *p)
-{
-    while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_COMMA &&
-           (cur_tok(p)->tok_flags & TOKF_CONTINUATION) != 0)
-    {
-        advance_tok(p);
-    }
-}
-
 /* An expression of the header whose value must be a number. */
 static int do_number(struct irx_parser *p, PLstr out)
 {
@@ -1205,7 +1194,6 @@ static int do_control(struct irx_parser *p, struct irx_exec_frame *f)
     {
         PLstr into = NULL;
 
-        skip_cont_commas(p);
         if (!f->has_to && sym_matches(cur_tok(p), "TO"))
         {
             f->has_to = 1;
@@ -1282,8 +1270,7 @@ static int do_skip_condition(struct irx_parser *p)
             depth--;
             behind_term = 1;
         }
-        else if (t->tok_type != TOK_COMMA ||
-                 (t->tok_flags & TOKF_CONTINUATION) == 0)
+        else
         {
             behind_term = t->tok_type == TOK_SYMBOL ||
                           t->tok_type == TOK_NUMBER ||
@@ -1301,7 +1288,6 @@ static int do_header(struct irx_parser *p, struct irx_exec_frame *f)
 {
     int rc = IRXPARS_OK;
 
-    skip_cont_commas(p);
     if (tok_ends_clause(cur_tok(p)))
     {
         f->do_type = DO_SIMPLE;
@@ -1333,7 +1319,6 @@ static int do_header(struct irx_parser *p, struct irx_exec_frame *f)
     }
 
     /* The conditional phrase may follow every repetitor (p.38). */
-    skip_cont_commas(p);
     if (sym_matches(cur_tok(p), "WHILE"))
     {
         f->do_cond = DO_COND_WHILE;
@@ -1891,10 +1876,7 @@ static int kw_call(struct irx_parser *p)
                 }
                 break;
             }
-            /* Evaluate the expression for this argument position.
-             * Use parse_or directly (not irx_pars_eval_expr) so a
-             * continuation-comma between args is NOT collapsed into
-             * blank concatenation — it remains an arg separator. */
+            /* Evaluate the expression for this argument position. */
             Lzeroinit(&new_args[argc]);
             rc = parse_or(p, &new_args[argc]);
             if (rc != IRXPARS_OK)
@@ -4503,23 +4485,6 @@ static int parse_primary(struct irx_parser *p, PLstr out)
     const struct irx_token *t;
     int rc;
 
-    /* A continuation-comma sitting where an operand is expected is a
-     * physical-line join (SC28-1883-0 §3.2): the comma ended a line
-     * mid-expression, so its introduced blank is insignificant next to
-     * the pending operator and the operand continues on the joined
-     * line.  Skip it and read the operand.  The between-terms case (a
-     * comma separating two COMPLETE sub-expressions) never reaches this
-     * leaf — parse_concat breaks on the comma and irx_pars_eval_expr
-     * folds it into a blank concatenation instead.  Argument-separator
-     * commas are handled by parse_function_call / kw_call before they
-     * descend, so a separator comma never arrives here either
-     * (GitHub #203). */
-    while ((t = cur_tok(p)) != NULL && t->tok_type == TOK_COMMA &&
-           (t->tok_flags & TOKF_CONTINUATION) != 0)
-    {
-        advance_tok(p);
-    }
-
     t = cur_tok(p);
     if (t == NULL || tok_ends_clause(t))
     {
@@ -4942,15 +4907,16 @@ static int parse_concat(struct irx_parser *p, PLstr out)
         {
             /* Implicit concat. The left operand's last token lives
              * at tok_pos - 1. If there's a column gap (same line,
-             * whitespace between) it's blank concat; otherwise it's
-             * an abuttal.  A sub-keyword of the running instruction
+             * whitespace between) or the clause was continued onto
+             * another line, it's blank concat; otherwise it's an
+             * abuttal.  A sub-keyword of the running instruction
              * ends the expression. */
             if (irx_tokn_stop_word(t0, p->stop_set))
             {
                 break;
             }
             prev = peek_tok(p, -1);
-            if (prev == NULL || prev->tok_line != t0->tok_line)
+            if (prev == NULL)
             {
                 break;
             }
@@ -5477,12 +5443,6 @@ static int kw_upper(struct irx_parser *p)
     {
         const struct irx_token *t = cur_tok(p);
 
-        while (t != NULL && t->tok_type == TOK_COMMA &&
-               (t->tok_flags & TOKF_CONTINUATION) != 0)
-        {
-            advance_tok(p);
-            t = cur_tok(p);
-        }
         if (tok_ends_clause(t) && names > 0)
         {
             return IRXPARS_OK;
@@ -5753,55 +5713,11 @@ void irx_pars_cleanup(struct irx_parser *p)
 
 int irx_pars_eval_expr(struct irx_parser *p, PLstr out)
 {
-    int rc;
-    const struct irx_token *ct;
-
     if (p == NULL || out == NULL)
     {
         return IRXPARS_BADARG;
     }
-    rc = parse_or(p, out);
-    if (rc != IRXPARS_OK)
-    {
-        return rc;
-    }
-    /* SC28-1883-0 §3.2: a continuation-comma at line-end is a blank
-     * concatenation in expression context, not an argument separator. */
-    while ((ct = cur_tok(p)) != NULL && ct->tok_type == TOK_COMMA &&
-           (ct->tok_flags & TOKF_CONTINUATION) != 0)
-    {
-        Lstr rhs;
-        const struct irx_token *t_next;
-
-        advance_tok(p);
-        t_next = cur_tok(p);
-        if (t_next == NULL || tok_ends_clause(t_next))
-        {
-            break;
-        }
-        /* A sub-keyword of the running instruction ends the
-         * expression.  kw_do skips continuation-commas in front of its
-         * own sub-keywords. */
-        if (irx_tokn_stop_word(t_next, p->stop_set))
-        {
-            break;
-        }
-        Lzeroinit(&rhs);
-        rc = parse_operand(p, parse_or, &rhs);
-        if (rc != IRXPARS_OK)
-        {
-            Lfree(p->alloc, &rhs);
-            return rc;
-        }
-        if (Lcat(p->alloc, out, " ") != LSTR_OK ||
-            Lstrcat(p->alloc, out, &rhs) != LSTR_OK)
-        {
-            Lfree(p->alloc, &rhs);
-            return fail(p, IRXPARS_NOMEM);
-        }
-        Lfree(p->alloc, &rhs);
-    }
-    return IRXPARS_OK;
+    return parse_or(p, out);
 }
 
 int irx_pars_run(struct irx_parser *p)

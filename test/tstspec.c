@@ -57,7 +57,7 @@ static const struct spec_member spec_members[] = {
     {"ABBREV", 0, 0},
     {"ABS", 267, 0},
     {"ADDRESS", 278, 0},
-    {"ARG", 274, 0},
+    {"ARG", 0, 0},
     {"ARGOPT", 280, 0},
     {"ARITH", 267, 0},
     {"ARITHNEG", 268, 0},
