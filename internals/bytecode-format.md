@@ -214,17 +214,40 @@ Jump offsets are signed 16-bit, relative to the byte after the instruction.
 | `OP_ITERATE` | 0x76 | 3 | `off:i16` — jump to iterate point |
 | `OP_LEAVE` | 0x77 | 3 | `off:i16` — jump to loop end |
 
-**DO count loop protocol:**
+**DO loop protocol** (SC28-1883-0 p.35-38).  Each pass tests TO, FOR and
+WHILE, runs the body, tests UNTIL and then adds BY:
 
+```
+        header expressions; the value of expri stays on the stack
+        STORE var
+        OP_FORINIT n, OP_JF exit       (DO n and FOR only)
+top:    OP_NEWCLAUSE
+        TO test, OP_JF exit            (TO only)
+        WHILE expression, OP_JF exit   (WHILE only)
+        body
+iterate:
+        UNTIL expression, OP_JT exit   (UNTIL only)
+        LOAD var, step, OP_ADD, STORE var
+        OP_DECFOR n exit               (DO n and FOR only)
+        OP_JMP top
+exit:
+```
+
+- The phrases of a controlled loop are evaluated in the order written,
+  before the variable is set.  TO and BY are held in hidden variables named
+  after the DO (`__DO<serial>_LIM`, `_STP`, `_FOR`), so two different loops
+  never share them, also in a routine without PROCEDURE, which shares the
+  variables of its caller.  A routine that calls itself from inside such a
+  loop runs the same DO again and overwrites its limit and step (#378).
+- Without BY the step is the constant 1 and the TO test is `var <= limit`.
+  With BY it is `(step >= 0 & var <= limit) | (step < 0 & var >= limit)`.
 - `n` is the loop's static nesting depth. `do_base` belongs to the active call: an
   internal call moves it past the counters of the loops around its call site, and
   RETURN restores it, so a routine never reuses its caller's counters (#320).
-- Push count expression, `OP_FORINIT n` (pops count, pushes bool), `OP_JF exit`.
-- Body, `OP_DECFOR n exit_off` (decrements; if done jumps forward to exit).
-- `OP_JMP` back to top of body.
-- ITERATE: `OP_ITERATE` (offset to `OP_DECFOR`).
-- LEAVE: `OP_LEAVE` (offset to after the loop).
-- `DO FOREVER`: `OP_JMP` back to top of body unconditionally.
+  Behind a loop with a counter, the trace map places the WHILE and UNTIL code one
+  level deeper for that reason.
+- ITERATE: `OP_ITERATE` to `iterate:` (to `top:` if nothing stands behind the body).
+- LEAVE: `OP_LEAVE` to `exit:`.
 
 ### 3.7 Phase 4 — CALL/RETURN (WP-BC-04)
 
