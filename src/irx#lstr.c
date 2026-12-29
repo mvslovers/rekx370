@@ -10,6 +10,7 @@
 
 #include <ctype.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "irx.h"
@@ -202,7 +203,8 @@ struct lstr_alloc *irx_lstr_init(struct envblock *envblock)
 /*                                                                    */
 /*  Grammar per SC28-1883-0 Chapter 6, slightly relaxed:              */
 /*                                                                    */
-/*    number    ::= spaces? sign? mantissa exponent? spaces?          */
+/*    number    ::= spaces? (sign spaces?)? mantissa exponent?        */
+/*                  spaces?                                           */
 /*    sign      ::= '+' | '-'                                         */
 /*    mantissa  ::= digits ('.' digits?)? | '.' digits                */
 /*    exponent  ::= ('E' | 'e') sign? digits                          */
@@ -233,6 +235,10 @@ static int classify_number(const unsigned char *p, size_t n)
     if (p[i] == '+' || p[i] == '-')
     {
         i++;
+        while (i < n && (p[i] == ' ' || p[i] == '\t'))
+        {
+            i++;
+        }
     }
 
     /* Mantissa: digits, optional dot, optional digits; or . digits */
@@ -299,6 +305,62 @@ int _Lisnum(PLstr s)
     return classify_number(s->pstr, s->len);
 }
 
+int irx_lstr_to_long(PLstr s, long *out)
+{
+    char buf[48];
+    char *end;
+    long v;
+    size_t len = 0;
+    size_t first = 0;
+    size_t last;
+
+    if (_Lisnum(s) == LNUM_NOT_NUM)
+    {
+        return 0;
+    }
+    /* Copy the number without its blanks, also the ones after the sign,
+     * which strtol() does not accept. */
+    last = s->len;
+    while (first < last && (s->pstr[first] == ' ' || s->pstr[first] == '\t'))
+    {
+        first++;
+    }
+    while (last > first &&
+           (s->pstr[last - 1] == ' ' || s->pstr[last - 1] == '\t'))
+    {
+        last--;
+    }
+    if (first < last && (s->pstr[first] == '+' || s->pstr[first] == '-'))
+    {
+        buf[len++] = (char)s->pstr[first++];
+        while (first < last &&
+               (s->pstr[first] == ' ' || s->pstr[first] == '\t'))
+        {
+            first++;
+        }
+    }
+    if (last - first >= sizeof(buf) - len)
+    {
+        return 0;
+    }
+    memcpy(buf + len, s->pstr + first, last - first);
+    buf[len + (last - first)] = '\0';
+
+    v = strtol(buf, &end, 10);
+    if (*end != '\0')
+    {
+        /* A number with a point or an exponent: take its integer part. */
+        double d = strtod(buf, &end);
+        if (*end != '\0')
+        {
+            return 0;
+        }
+        v = (long)d;
+    }
+    *out = v;
+    return 1;
+}
+
 /* ------------------------------------------------------------------ */
 /*  DATATYPE() classifiers                                            */
 /*                                                                    */
@@ -345,39 +407,118 @@ static int is_alpha(int c)
     return isalpha(c);
 }
 
-/* Hex with embedded blanks allowed between byte boundaries. */
+/* Hexadecimal digits in groups. Blanks may stand between two groups
+ * only, and every group but the first has an even number of digits.
+ * The null string is a valid hexadecimal string. */
 static int check_hex(const unsigned char *p, size_t n)
 {
+    size_t group = 0; /* digits of the current group */
+    int first_group = 1;
     size_t i;
-    size_t digits = 0;
+
     for (i = 0; i < n; i++)
     {
         if (p[i] == ' ' || p[i] == '\t')
         {
-            continue;
+            if (i == 0 || i == n - 1)
+            {
+                return 0;
+            }
+            if (group == 0)
+            {
+                continue; /* a second blank */
+            }
+            if (!first_group && group % 2 != 0)
+            {
+                return 0;
+            }
+            first_group = 0;
+            group = 0;
         }
-        if (!isxdigit(p[i]))
+        else if (isxdigit(p[i]))
+        {
+            group++;
+        }
+        else
         {
             return 0;
         }
-        digits++;
     }
-    return digits > 0;
+    return first_group || group % 2 == 0;
 }
 
-/* Whole number: sign?, digits, no dot, no exponent (or zero-valued
- * exponent - we accept any integer REXX number via classify_number
- * and then ensure it's LNUM_INTEGER). */
-static int check_whole(const unsigned char *p, size_t n)
+/* An exponent is not counted beyond this value. No string is that long,
+ * so a larger exponent cannot change the answer. */
+#define EXPONENT_CAP 100000000L
+
+/* Does the number p, which classify_number() has accepted, have a whole
+ * value of at most `digits` digits? Leading zeros do not count, and
+ * nothing is rounded. */
+static int is_whole_value(const unsigned char *p, size_t n, int digits)
 {
-    return classify_number(p, n) == LNUM_INTEGER;
+    long count = 0;       /* digits of the mantissa */
+    long before_dot = -1; /* ... of them in front of the point */
+    long first = -1;      /* first and last digit that is not zero */
+    long last = -1;
+    long exponent = 0;
+    long point; /* position of the point after the exponent */
+    int negative = 0;
+    size_t i = 0;
+
+    while (i < n && !isdigit(p[i]) && p[i] != '.')
+    {
+        i++; /* blanks and sign */
+    }
+    for (; i < n && (isdigit(p[i]) || p[i] == '.'); i++)
+    {
+        if (p[i] == '.')
+        {
+            before_dot = count;
+            continue;
+        }
+        if (p[i] != '0')
+        {
+            if (first < 0)
+            {
+                first = count;
+            }
+            last = count;
+        }
+        count++;
+    }
+    if (first < 0)
+    {
+        return 1; /* zero */
+    }
+    if (before_dot < 0)
+    {
+        before_dot = count;
+    }
+    if (i < n && (p[i] == 'E' || p[i] == 'e'))
+    {
+        i++;
+        if (p[i] == '+' || p[i] == '-')
+        {
+            negative = (p[i] == '-');
+            i++;
+        }
+        for (; i < n && isdigit(p[i]); i++)
+        {
+            if (exponent < EXPONENT_CAP)
+            {
+                exponent = exponent * 10 + (p[i] - '0');
+            }
+        }
+    }
+    point = before_dot + (negative ? -exponent : exponent);
+    return last < point && point - first <= digits;
 }
 
-int irx_datatype(PLstr s, char option)
+int irx_datatype(PLstr s, char option, int digits)
 {
     if (s == NULL || s->pstr == NULL || s->len == 0)
     {
-        return 0;
+        return option == 'X' || option == 'x';
     }
 
     switch (option)
@@ -405,11 +546,9 @@ int irx_datatype(PLstr s, char option)
 
         case 'S':
         case 's':
-            /* Shares the tokenizer's rule: non-empty, first char a
-             * symbol starter (letter / special), rest symbol chars.
-             * This rejects leading digits and '.' — those introduce
-             * constant symbols / numbers, not variable names. */
-            return is_rexx_symbol(s->pstr, s->len);
+            /* Any symbol, also a number or a constant symbol such as
+             * '3d' or '.x'. SYMBOL() asks for more (is_rexx_symbol). */
+            return all_match(s->pstr, s->len, irx_is_symbol_char);
 
         case 'U':
         case 'u':
@@ -417,7 +556,8 @@ int irx_datatype(PLstr s, char option)
 
         case 'W':
         case 'w':
-            return check_whole(s->pstr, s->len);
+            return classify_number(s->pstr, s->len) != LNUM_NOT_NUM &&
+                   is_whole_value(s->pstr, s->len, digits);
 
         case 'X':
         case 'x':

@@ -2479,9 +2479,9 @@ static int bif_d2x(struct irx_parser *p, int argc, PLstr *argv,
 /*                                                                    */
 /*  DATATYPE / SYMBOL / DIGITS / FUZZ / FORM expose interpreter       */
 /*  state and classification rules to REXX code. They are thin        */
-/*  dispatch wrappers: _Lisnum() and irx_datatype() carry the number  */
-/*  and character-class logic; is_rexx_symbol() is the tokenizer's    */
-/*  own predicate, reused verbatim.                                   */
+/*  dispatch wrappers: irx_datatype() carries the number and          */
+/*  character-class logic of DATATYPE; SYMBOL uses is_rexx_symbol(),  */
+/*  the tokenizer's own predicate.                                    */
 /* ================================================================== */
 
 /* Copy a short literal result string into `result`. Thin wrapper so
@@ -2503,18 +2503,28 @@ static int lit_to_lstr(struct lstr_alloc *a, PLstr dst, const char *s)
     return LSTR_OK;
 }
 
+static struct irx_wkblk_int *wkbi_from_parser(struct irx_parser *p)
+{
+    if (p->envblock == NULL || p->envblock->envblock_workblok_ext == NULL)
+    {
+        return NULL;
+    }
+    return (struct irx_wkblk_int *)p->envblock->envblock_workblok_ext;
+}
+
 static int bif_datatype(struct irx_parser *p, int argc, PLstr *argv,
                         PLstr result)
 {
     PLstr str = argv[0];
+    struct irx_wkblk_int *wk = wkbi_from_parser(p);
+    int digits = (wk != NULL) ? wk->wkbi_digits : NUMERIC_DIGITS_DEFAULT;
 
-    /* No-option form: 'NUM' if str is a valid REXX number, else 'CHAR'.
-     * Empty string is not a number — it falls through to 'CHAR'. */
+    /* No-option form: 'NUM' if str is a valid REXX number, else 'CHAR'. */
     if (argc < 2 || argv[1] == NULL || argv[1]->len == 0)
     {
-        int is_num = (str->len > 0) && (_Lisnum(str) != LNUM_NOT_NUM);
-        return translate_lstr_rc(
-            lit_to_lstr(p->alloc, result, is_num ? "NUM" : "CHAR"));
+        return translate_lstr_rc(lit_to_lstr(
+            p->alloc, result,
+            irx_datatype(str, 'N', digits) ? "NUM" : "CHAR"));
     }
 
     char opt = 0;
@@ -2525,41 +2535,8 @@ static int bif_datatype(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
 
-    int match = 0;
-    if (str->len > 0)
-    {
-        switch (opt)
-        {
-            case 'N':
-                match = (_Lisnum(str) != LNUM_NOT_NUM);
-                break;
-            case 'W':
-                /* Whole number: classify must come back INTEGER (no
-                 * fractional part, no exponent). _Lisnum() is the same
-                 * check the parser and the arithmetic engine use. */
-                match = (_Lisnum(str) == LNUM_INTEGER);
-                break;
-            case 'S':
-                match = is_rexx_symbol(str->pstr, str->len);
-                break;
-            case 'A':
-            case 'B':
-            case 'L':
-            case 'M':
-            case 'U':
-            case 'X':
-                match = irx_datatype(str, opt);
-                break;
-            default:
-                /* irx_bif_opt_option already rejected anything outside
-                 * the allowed set, so this branch is unreachable. */
-                match = 0;
-                break;
-        }
-    }
-
-    return translate_lstr_rc(
-        lit_to_lstr(p->alloc, result, match ? "1" : "0"));
+    return translate_lstr_rc(lit_to_lstr(
+        p->alloc, result, irx_datatype(str, opt, digits) ? "1" : "0"));
 }
 
 /* Copy `src` into a working buffer with ctype-based uppercasing and
@@ -2645,15 +2622,6 @@ static int bif_symbol(struct irx_parser *p, int argc, PLstr *argv,
 /* DIGITS / FUZZ / FORM read per-environment NUMERIC state from the
  * work block. When no work block is attached (bootstrap / some tests)
  * the documented defaults (9 / 0 / SCIENTIFIC) apply. */
-static struct irx_wkblk_int *wkbi_from_parser(struct irx_parser *p)
-{
-    if (p->envblock == NULL || p->envblock->envblock_workblok_ext == NULL)
-    {
-        return NULL;
-    }
-    return (struct irx_wkblk_int *)p->envblock->envblock_workblok_ext;
-}
-
 static int bif_digits(struct irx_parser *p, int argc, PLstr *argv,
                       PLstr result)
 {

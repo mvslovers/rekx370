@@ -222,6 +222,11 @@ static int num_from_str(struct envblock *env,
     {
         i++;
     }
+    /* Blanks may separate the sign from the digits. */
+    while (i < slen && (s[i] == ' ' || s[i] == '\t'))
+    {
+        i++;
+    }
 
     if (num_alloc(env, alloc_cap, n) != 0)
     {

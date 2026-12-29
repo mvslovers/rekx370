@@ -61,7 +61,7 @@ struct lstr_alloc *irx_lstr_init(struct envblock *envblock) asm("IRXLSINI");
  *
  * Accepts:
  *   - Optional leading / trailing whitespace
- *   - Optional sign (+ / -)
+ *   - Optional sign (+ / -), blanks may follow it
  *   - digits [ . digits ] OR  . digits
  *   - Optional exponent  E [ + / - ] digits
  *
@@ -70,33 +70,32 @@ struct lstr_alloc *irx_lstr_init(struct envblock *envblock) asm("IRXLSINI");
  */
 int _Lisnum(PLstr s);
 
+/* The integer part of the number s as a C long, for loop counts and the
+ * other places that need one. Returns 1, or 0 if s is not a number or is
+ * too long to be read. */
+int irx_lstr_to_long(PLstr s, long *out) asm("IRXLTOL");
+
 /* REXX DATATYPE(string [, type]) built-in.
  *
- *   option  Meaning                           Accepted chars
- *   ------  --------------------------------  ----------------------
- *   '\0'    no-option form: NUM / not NUM     (returns 1 iff _Lisnum)
- *   'N'     NUM                                same as '\0'
- *   'A'     alphanumeric                       letters + digits
- *   'B'     binary                             '0' | '1'
- *   'L'     lowercase alphabetic only          a-z
- *   'M'     mixed / any alphabetic             a-z | A-Z
- *   'S'     valid REXX symbol name             first char a letter /
- *                                              _ @ # $ ? !, rest also
- *                                              allow digits and '.'
- *   'U'     uppercase alphabetic only          A-Z
- *   'W'     whole number                       integer with no frac part
- *   'X'     hex digits (blanks permitted)      0-9 a-f A-F + blanks
+ *   option  Meaning                 Returns 1 for
+ *   ------  ----------------------  --------------------------------
+ *   '\0'    no-option form          a number (_Lisnum)
+ *   'N'     number                  same as '\0'
+ *   'A'     alphanumeric            letters and digits
+ *   'B'     binary                  '0' | '1'
+ *   'L'     lowercase               a-z
+ *   'M'     mixed case              a-z | A-Z
+ *   'S'     symbol                  characters valid in symbols,
+ *                                   also a leading digit or '.'
+ *   'U'     uppercase               A-Z
+ *   'W'     whole number            a number whose value is whole and
+ *                                   has at most `digits` digits
+ *   'X'     hexadecimal             0-9 a-f A-F, blanks between
+ *                                   byte groups
  *
- * Per SC28-1883-0: DATATYPE returns 1 only if the string is non-empty
- * and satisfies the option. For every option except 'S' this means
- * every character individually passes the class check; 'S' adds a
- * stricter starter rule so leading digits or '.' (which would start a
- * constant symbol or number in REXX) are rejected — this predicate
- * is shared with SYMBOL() and the tokenizer. Option 'W' also accepts
- * a leading sign. Returns 0 for empty strings and any mismatch.
- *
- * Unknown option characters return 0.
+ * `digits` is the current NUMERIC DIGITS; only 'W' looks at it. The null
+ * string is accepted by 'X' only. Unknown option characters return 0.
  */
-int irx_datatype(PLstr s, char option);
+int irx_datatype(PLstr s, char option, int digits);
 
 #endif /* IRXLSTR_H */
