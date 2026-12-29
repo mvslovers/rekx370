@@ -29,6 +29,9 @@ tso/lmod_link.py testlib put into the test library, which tso/lab/exec_test.py
 new-tmp ran. The first are assembled by IFOX00 on the target, the second
 by as370 on the host, and the link-edit order is the same, so the two must
 be identical.
+
+Every step ends with 1 when its job did not end as expected, so that a
+script can stop there.
 """
 import re
 import sys
@@ -44,8 +47,29 @@ XMIT = Path("build/tso/ZMG0002.xmit")
 PDS = "USERMOD.ZMG0002"
 OUT = Path("build/tso/lab")
 
+STEP = re.compile(r"IEF142I \S+ (.*?) - STEP WAS EXECUTED - "
+                  r"COND CODE (\d{4})")
 
-def submit(c, cfg, name, body, out, widths=True):
+
+def job_ok(r, limit):
+    """The job ended, ran all its steps, and none of them ended above
+    limit. Only the REJECT of $INSTALL may: it ends with 12 when there is
+    nothing to reject. ZMG02CK ends with 4 for a name that is not there."""
+    sp = r.spool or ""
+    steps = STEP.findall(sp)
+    bad = [f"{name} ended with {code}" for name, code in steps
+           if int(code) > (12 if name.split()[-1] == "REJ" else limit)]
+    if r.status != "CC" or not steps:
+        bad.append(f"job status {r.status}, {len(steps)} step(s) ran")
+    if "IEF272I" in sp:
+        bad.append("a step was not executed")
+    for text in bad:
+        print(f"!!! {r.jobid}: {text}")
+    return not bad
+
+
+def submit(c, cfg, name, body, out, widths=True, limit=0):
+    """Run a job. Returns its spool and whether it ended as expected."""
     jcl = jobcard(name, cfg.jes_jobclass, cfg.jes_msgclass,
                   f"{SYSMOD} INSTALL") + body
     long = [l for l in jcl.splitlines() if l.startswith("//") and len(l) > 71]
@@ -56,7 +80,7 @@ def submit(c, cfg, name, body, out, widths=True):
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / out).write_text(sp)
     print(f"{r.jobid} {r.status} rc={r.rc}  spool: {OUT / out}")
-    return sp
+    return sp, job_ok(r, limit)
 
 
 def smp(c, cfg, name, stmt, out):
@@ -70,11 +94,11 @@ def smp(c, cfg, name, stmt, out):
 /*
 //
 """
-    sp = submit(c, cfg, name, body, out)
+    sp, ok = submit(c, cfg, name, body, out, limit=4)
     for line in sp.splitlines():
         if re.search(r"HMA\d{4}|^ZMG\d{4} |^MOD |IEW\d{3}[1-9]|IEF142I", line):
             print("  ", line.rstrip()[:120])
-    return sp
+    return ok
 
 
 LIBS = ("SYS1.CMDLIB", "SYS1.LPALIB")
@@ -97,21 +121,21 @@ def member_cards(c, member):
     return [ln.rstrip() + "\n" for ln in text.splitlines()]
 
 
-def member_job(c, cfg, member, name, out):
+def member_job(c, cfg, member, name, out, limit=0):
     """Submit a job member of USERMOD.ZMG0002. Its JCL cards are checked
     by tso/usermod.py; the target's job card replaces the one in the
-    member."""
+    member. Returns whether the job ended as expected."""
     cards = member_cards(c, member)
     if not cards[0].startswith("//ZMG02") or not cards[1].startswith("//  "):
         raise SystemExit(f"unexpected JOB card in {PDS}({member}): "
                          f"{cards[:2]!r}")
     body = "\n" + "".join(cards[2:]).replace("YOUR.", cfg.hlq + ".")
-    sp = submit(c, cfg, name, body, out, widths=False)
+    sp, ok = submit(c, cfg, name, body, out, widths=False, limit=limit)
     for line in sp.splitlines():
         if re.search(r"HMA\d{4}|^ZMG\d{4} |^MOD |IEF142I|IEW\d{3}[1-9]|"
                      r"NO STATEMENTS FLAGGED|HIGHEST SEVERITY", line):
             print("  ", line.rstrip()[:120])
-    return sp
+    return ok
 
 
 def upload(c, cfg):
@@ -134,11 +158,12 @@ def upload(c, cfg):
 /*
 //
 """
-    sp = submit(c, cfg, "ZMGUPLD", body, "zmg_upload.spool")
+    sp, ok = submit(c, cfg, "ZMGUPLD", body, "zmg_upload.spool")
     for line in sp.splitlines():
         if re.search(r"IEF142I|IKJ|RECEIVE|Receive|restored", line):
             print("  ", line.rstrip()[:110])
     print("  members:", c.list_members(PDS))
+    return ok
 
 
 def verify(c, cfg):
@@ -170,7 +195,7 @@ def verify(c, cfg):
 /*
 //
 """
-    sp = submit(c, cfg, "ZMGVRFY", body, "zmg_verify.spool")
+    sp, ok = submit(c, cfg, "ZMGVRFY", body, "zmg_verify.spool")
     listing, idr = sp, ""
     k = sp.rfind("LISTIDR OUTPUT=ALL,DDN=LPA")
     if k >= 0:
@@ -185,7 +210,7 @@ def verify(c, cfg):
     mods = {}
     for p in listing.split("MEMBER NAME")[1:]:
         mods.setdefault(p.split()[0], []).append(p)
-    bad = 0
+    bad = 0 if ok else 1
     for name, _ in lmods:
         if len(mods.get(name, [])) != 2:
             print(f"  {name}: {len(mods.get(name, []))} AMBLIST listing(s),"
@@ -206,29 +231,29 @@ def verify(c, cfg):
 
 
 def do_upload(c, cfg):
-    upload(c, cfg)
-    return 0
+    return 0 if upload(c, cfg) else 1
 
 
 def do_receive(c, cfg):
-    member_job(c, cfg, "$INSTALL", "ZMGRECV", "zmg_receive.spool")
+    ok = member_job(c, cfg, "$INSTALL", "ZMGRECV", "zmg_receive.spool")
     members = [m if isinstance(m, str) else m.get("member")
                for m in c.list_members("SYS1.SMPPTS")]
     print(f"  SMPPTS({SYSMOD}) present: {SYSMOD in members}")
-    return 0
+    return 0 if ok and SYSMOD in members else 1
 
 
 def do_job(c, cfg):
     if len(sys.argv) < 3:
         raise SystemExit("job MEMBER (one of ZMG02CK, ZMG02BK, ZMG02RS, ...)")
     member = sys.argv[2]
-    member_job(c, cfg, member, f"ZMGJ{member[-4:]}", f"zmg_{member}.spool")
-    return 0
+    ok = member_job(c, cfg, member, f"ZMGJ{member[-4:]}",
+                    f"zmg_{member}.spool", limit=4)
+    return 0 if ok else 1
 
 
 def do_apply(c, cfg):
     before = extents(c)
-    member_job(c, cfg, "ZMG02AP", "ZMGAPPLY", "zmg_apply.spool")
+    ok = member_job(c, cfg, "ZMG02AP", "ZMGAPPLY", "zmg_apply.spool")
     after = extents(c)
     grew = [ds for ds in LIBS if after[ds] != before[ds]]
     for ds in LIBS:
@@ -238,15 +263,16 @@ def do_apply(c, cfg):
         print(f"!!! {ds} grew a new extent. Link-list extents are fixed at "
               "IPL: a module written there fails LOAD with IEA703I 106-F "
               "until the next IPL.")
-    return 1 if grew else 0
+    return 0 if ok and not grew else 1
 
 
 def do_smp(c, cfg):
     if len(sys.argv) < 3:
         raise SystemExit("smp 'STATEMENT .'")
     verb = sys.argv[2].split()[0]
-    smp(c, cfg, f"ZMG{verb[:5]}", sys.argv[2], f"zmg_{verb.lower()}.spool")
-    return 0
+    ok = smp(c, cfg, f"ZMG{verb[:5]}", sys.argv[2],
+             f"zmg_{verb.lower()}.spool")
+    return 0 if ok else 1
 
 
 STEPS = {

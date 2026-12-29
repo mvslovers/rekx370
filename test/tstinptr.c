@@ -15,7 +15,7 @@
 /*                                                                    */
 /*  IRXINIT, IRXEXEC and IRXTERM are the load modules.  MVS only.     */
 /*                                                                    */
-/*  (c) 2026 mvslovers - REXX/370 Project                             */
+/*  (c) 2026 mvslovers - REKX/370 Project                             */
 /* ------------------------------------------------------------------ */
 
 #include <ibm/mvs/ihacde.h>
@@ -108,13 +108,12 @@ static int scan(const char *what, const void *block, unsigned size,
 {
     const uint32_t *word = block;
     int hits = 0;
-    unsigned i;
 
     if (block == NULL)
     {
         return 0;
     }
-    for (i = 0; i < size / sizeof(*word); i++)
+    for (unsigned i = 0; i < size / sizeof(*word); i++)
     {
         if (in_extent(x, word[i]))
         {
@@ -145,22 +144,31 @@ static void test_scan(const struct extent *x)
 static void test_blocks(const struct envblock *env, const struct extent *x)
 {
     const struct parmblock *pb = env->envblock_parmblock;
-    const struct subcomtb_header *sub = pb->parmblock_subcomtb;
+    const struct subcomtb_header *sub =
+        pb != NULL ? pb->parmblock_subcomtb : NULL;
     const struct irxexte *exte = env->envblock_irxexte;
     const struct irx_wkblk_int *wk = env->envblock_workblok_ext;
     const void *const *slot = (const void *const *)exte;
     irxanchr_header_t *hdr = NULL;
-    int i;
 
-    CHECK(pb != NULL && sub != NULL && exte != NULL && wk != NULL &&
-              pb->parmblock_modnamet != NULL && sub->subcomtb_first != NULL,
-          "the environment has all its blocks");
-    if (tests_failed != 0)
+    CHECK(pb != NULL, "the environment has a PARMBLOCK");
+    CHECK(sub != NULL, "the environment has a SUBCOMTB");
+    CHECK(exte != NULL, "the environment has an IRXEXTE");
+    CHECK(wk != NULL, "the environment has a work block");
+    if (pb == NULL || sub == NULL || exte == NULL || wk == NULL)
+    {
+        return;
+    }
+    CHECK(pb->parmblock_modnamet != NULL, "PARMBLOCK has a MODNAMET");
+    CHECK(sub->subcomtb_first != NULL, "SUBCOMTB has entries");
+    if (pb->parmblock_modnamet == NULL || sub->subcomtb_first == NULL)
     {
         return;
     }
 
-    for (i = 1; i <= exte->irxexte_entry_count; i++)
+    printf("RESULT environment: %s\n",
+           pb->tsofl ? "TSO (IRXTSPRM)" : "batch (IRXPARMS)");
+    for (int i = 1; i <= exte->irxexte_entry_count; i++)
     {
         if (slot[i] != NULL)
         {
@@ -272,10 +280,6 @@ int main(void)
     }
     if (env != NULL)
     {
-        printf("RESULT environment: %s\n",
-               ((struct parmblock *)env->envblock_parmblock)->tsofl
-                   ? "TSO (IRXTSPRM)"
-                   : "batch (IRXPARMS)");
         test_blocks(env, &x);
         test_without(&mods, env);
     }
