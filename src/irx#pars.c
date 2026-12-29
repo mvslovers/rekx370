@@ -259,57 +259,6 @@ static int set_upper_from_tok(struct lstr_alloc *a, PLstr dst,
 /*  Numeric coercion (Phase 2 uses C long)                            */
 /* ------------------------------------------------------------------ */
 
-static int lstr_to_long(PLstr s, long *out)
-{
-    char buf[48];
-    char *end;
-    long v;
-    size_t i, first, last;
-
-    if (_Lisnum(s) == LNUM_NOT_NUM)
-    {
-        return 0;
-    }
-    /* Strip leading/trailing blanks into a local null-terminated copy. */
-    first = 0;
-    while (first < s->len && (s->pstr[first] == ' ' ||
-                              s->pstr[first] == '\t'))
-    {
-        first++;
-    }
-    last = s->len;
-    while (last > first && (s->pstr[last - 1] == ' ' ||
-                            s->pstr[last - 1] == '\t'))
-    {
-        last--;
-    }
-    if (last - first >= sizeof(buf))
-    {
-        return 0;
-    }
-    for (i = 0; i < last - first; i++)
-    {
-        buf[i] = (char)s->pstr[first + i];
-    }
-    buf[last - first] = '\0';
-
-    v = strtol(buf, &end, 10);
-    if (*end != '\0')
-    {
-        /* Allow the REAL form produced by _Lisnum by reparsing with
-         * strtod - but Phase 2 stores integers, so fall back to
-         * integer part via double cast. */
-        double d = strtod(buf, &end);
-        if (*end != '\0')
-        {
-            return 0;
-        }
-        v = (long)d;
-    }
-    *out = v;
-    return 1;
-}
-
 static int long_to_lstr(struct lstr_alloc *a, PLstr dst, long v)
 {
     char buf[32];
@@ -916,7 +865,7 @@ static int do_condition(struct irx_parser *p, int cond_pos, int *truth)
     Lzeroinit(&cond);
 
     int rc = eval_at(p, cond_pos, &cond);
-    *truth = rc == IRXPARS_OK && lstr_to_long(&cond, &v) && v != 0;
+    *truth = rc == IRXPARS_OK && irx_lstr_to_long(&cond, &v) && v != 0;
     Lfree(p->alloc, &cond);
     return rc;
 }
@@ -1091,7 +1040,7 @@ static int kw_exit(struct irx_parser *p)
         Lzeroinit(&result);
         if (irx_pars_eval_expr(p, &result) == IRXPARS_OK)
         {
-            lstr_to_long(&result, &rc_val);
+            irx_lstr_to_long(&result, &rc_val);
         }
         Lfree(p->alloc, &result);
     }
@@ -1128,7 +1077,7 @@ static int do_count(struct irx_parser *p, struct irx_exec_frame *f)
     Lzeroinit(&tmp);
 
     int rc = irx_pars_eval_expr(p, &tmp);
-    if (rc == IRXPARS_OK && !lstr_to_long(&tmp, &f->ctrl_count))
+    if (rc == IRXPARS_OK && !irx_lstr_to_long(&tmp, &f->ctrl_count))
     {
         rc = fail(p, IRXPARS_SYNTAX);
     }
@@ -1521,7 +1470,7 @@ static int eval_condition(struct irx_parser *p, int *cond_true)
         Lfree(p->alloc, &cond);
         return rc;
     }
-    lstr_to_long(&cond, &cond_val);
+    irx_lstr_to_long(&cond, &cond_val);
     *cond_true = (cond_val != 0);
     Lfree(p->alloc, &cond);
 
@@ -3361,7 +3310,7 @@ static int kw_numeric(struct irx_parser *p)
             Lfree(p->alloc, &val);
             return rc2;
         }
-        if (!lstr_to_long(&val, &n) || n < 1 || n > NUMERIC_DIGITS_MAX)
+        if (!irx_lstr_to_long(&val, &n) || n < 1 || n > NUMERIC_DIGITS_MAX)
         {
             Lfree(p->alloc, &val);
             skip_to_clause_end(p);
@@ -3388,7 +3337,7 @@ static int kw_numeric(struct irx_parser *p)
         {
             int cur_digits = (wk != NULL) ? wk->wkbi_digits
                                           : NUMERIC_DIGITS_DEFAULT;
-            if (!lstr_to_long(&val, &n) || n < 0 || n >= cur_digits)
+            if (!irx_lstr_to_long(&val, &n) || n < 0 || n >= cur_digits)
             {
                 Lfree(p->alloc, &val);
                 skip_to_clause_end(p);
@@ -4587,7 +4536,7 @@ static int parse_prefix(struct irx_parser *p, PLstr out)
     if (logical_not)
     {
         long v;
-        if (!lstr_to_long(out, &v))
+        if (!irx_lstr_to_long(out, &v))
         {
             return fail(p, IRXPARS_SYNTAX);
         }
@@ -5100,7 +5049,7 @@ static int parse_comparison(struct irx_parser *p, PLstr out)
 static int as_bool(PLstr s, int *out)
 {
     long v;
-    if (!lstr_to_long(s, &v))
+    if (!irx_lstr_to_long(s, &v))
     {
         return 0;
     }

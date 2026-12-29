@@ -29,8 +29,8 @@ General notes
   only then is the helper called (NUMERIC settings are inherited by the
   helper, `fails + 1` would otherwise be rounded). A long operand is put
   into a variable first (FORMAT 96).
-- **Splits.** FORMAT with blanks around the sign (`' - 12.73'`) ends the
-  exec in rexx370 today, so those three cases live in FORMATBL. A negative
+- **Splits.** FORMAT with blanks around the sign (`' - 12.73'`) used to end
+  the exec in rexx370, so those cases live in FORMATBL. A negative
   power exponent ends the exec (`2**-3`, also `2**n` with n = -3), so those
   cases live in ARITHNEG. In FORM, FUZZ and DIGITS the one construct that
   ends the exec today (NUMERIC FORM VALUE / NUMERIC FORM (expr), NUMERIC
@@ -370,7 +370,7 @@ ERROR-CASE (p.91 states each one is an error):
 | 3 | `numeric digits 3; format(' - 12.73')` | `'-12.7'` | p.90 derived: number only: exactly number+0, rounded to DIGITS 3 | brexx:format.rexx:112 |  |  |
 | 4 | `numeric digits 3; format(' - 12.73',,4)` | `'-12.7000'` | p.47/147 derived: rounded to DIGITS 3 (-12.7), then extended to 4 places | brexx:format.rexx:111 |  | p.47 vs p.77 conflict; decided by z/OS behaviour (maintainer run 2026-09-30), matches the p.47 reading |
 
-Split because a number with a blank between sign and digits ends the exec in rexx370 (run_rc 24), hiding every later FORMAT case.
+Split because a number with a blank between sign and digits used to end the exec in rexx370 (run_rc 24), hiding every later FORMAT case.
 
 ## FORM (p.90, NUMERIC p.47)
 

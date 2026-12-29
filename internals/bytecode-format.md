@@ -544,9 +544,9 @@ settings automatically.  A single opcode carries a 1-byte sub-code.
 | `NUMSUB_FORM_ENG` | 3 | — | `wkbi_form = NUMFORM_ENGINEERING` |
 
 For `NUMSUB_DIGITS`/`NUMSUB_FUZZ` the value expression is pushed on the eval stack
-by the preceding `bc_exp0`; the VM pops it and validates it with `vm_lstr_to_long`
-(a verbatim copy of the token-walk `lstr_to_long` in `src/irx#pars.c`, kept in
-lockstep under the CON-18 freeze).  An invalid value raises SYNTAX
+by the preceding `bc_exp0`; the VM pops it and validates it with
+`irx_lstr_to_long()` (`src/irx#lstr.c`), which the token walk uses as well.  An
+invalid value raises SYNTAX
 (`IRXBC_ERR_ARITH` → `check_syntax_trap`), so `SIGNAL ON SYNTAX` can trap it.
 Validation matches the token-walk `kw_numeric` exactly.
 

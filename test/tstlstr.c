@@ -144,14 +144,14 @@ static void test_datatype_numeric(void)
     printf("\n--- Test: irx_datatype N / no-option ---\n");
 
     s = make_lstr("42");
-    CHECK(irx_datatype(&s, 0) == 1, "'42' is NUM (no option)");
-    CHECK(irx_datatype(&s, 'N') == 1, "'42' is NUM ('N')");
+    CHECK(irx_datatype(&s, 0, NUMERIC_DIGITS_DEFAULT) == 1, "'42' is NUM (no option)");
+    CHECK(irx_datatype(&s, 'N', NUMERIC_DIGITS_DEFAULT) == 1, "'42' is NUM ('N')");
 
     s = make_lstr("abc");
-    CHECK(irx_datatype(&s, 'N') == 0, "'abc' is not NUM");
+    CHECK(irx_datatype(&s, 'N', NUMERIC_DIGITS_DEFAULT) == 0, "'abc' is not NUM");
 
     s = make_lstr("");
-    CHECK(irx_datatype(&s, 'N') == 0, "empty is not NUM");
+    CHECK(irx_datatype(&s, 'N', NUMERIC_DIGITS_DEFAULT) == 0, "empty is not NUM");
 }
 
 static void test_datatype_classifiers(void)
@@ -160,49 +160,49 @@ static void test_datatype_classifiers(void)
     printf("\n--- Test: irx_datatype classifiers ---\n");
 
     s = make_lstr("abc123");
-    CHECK(irx_datatype(&s, 'A') == 1, "'abc123' is Alphanumeric");
+    CHECK(irx_datatype(&s, 'A', NUMERIC_DIGITS_DEFAULT) == 1, "'abc123' is Alphanumeric");
     s = make_lstr("abc-123");
-    CHECK(irx_datatype(&s, 'A') == 0, "'abc-123' is not Alphanumeric");
+    CHECK(irx_datatype(&s, 'A', NUMERIC_DIGITS_DEFAULT) == 0, "'abc-123' is not Alphanumeric");
 
     s = make_lstr("1010");
-    CHECK(irx_datatype(&s, 'B') == 1, "'1010' is Binary");
+    CHECK(irx_datatype(&s, 'B', NUMERIC_DIGITS_DEFAULT) == 1, "'1010' is Binary");
     s = make_lstr("102");
-    CHECK(irx_datatype(&s, 'B') == 0, "'102' is not Binary");
+    CHECK(irx_datatype(&s, 'B', NUMERIC_DIGITS_DEFAULT) == 0, "'102' is not Binary");
 
     s = make_lstr("hello");
-    CHECK(irx_datatype(&s, 'L') == 1, "'hello' is Lower");
-    CHECK(irx_datatype(&s, 'M') == 1, "'hello' is Mixed (alpha)");
-    CHECK(irx_datatype(&s, 'U') == 0, "'hello' is not Upper");
+    CHECK(irx_datatype(&s, 'L', NUMERIC_DIGITS_DEFAULT) == 1, "'hello' is Lower");
+    CHECK(irx_datatype(&s, 'M', NUMERIC_DIGITS_DEFAULT) == 1, "'hello' is Mixed (alpha)");
+    CHECK(irx_datatype(&s, 'U', NUMERIC_DIGITS_DEFAULT) == 0, "'hello' is not Upper");
 
     s = make_lstr("HELLO");
-    CHECK(irx_datatype(&s, 'U') == 1, "'HELLO' is Upper");
-    CHECK(irx_datatype(&s, 'M') == 1, "'HELLO' is Mixed");
+    CHECK(irx_datatype(&s, 'U', NUMERIC_DIGITS_DEFAULT) == 1, "'HELLO' is Upper");
+    CHECK(irx_datatype(&s, 'M', NUMERIC_DIGITS_DEFAULT) == 1, "'HELLO' is Mixed");
 
     s = make_lstr("MixEd");
-    CHECK(irx_datatype(&s, 'M') == 1, "'MixEd' is Mixed");
-    CHECK(irx_datatype(&s, 'L') == 0, "'MixEd' is not all-Lower");
-    CHECK(irx_datatype(&s, 'U') == 0, "'MixEd' is not all-Upper");
+    CHECK(irx_datatype(&s, 'M', NUMERIC_DIGITS_DEFAULT) == 1, "'MixEd' is Mixed");
+    CHECK(irx_datatype(&s, 'L', NUMERIC_DIGITS_DEFAULT) == 0, "'MixEd' is not all-Lower");
+    CHECK(irx_datatype(&s, 'U', NUMERIC_DIGITS_DEFAULT) == 0, "'MixEd' is not all-Upper");
 
     s = make_lstr("stem.i");
-    CHECK(irx_datatype(&s, 'S') == 1, "'stem.i' is Symbol");
+    CHECK(irx_datatype(&s, 'S', NUMERIC_DIGITS_DEFAULT) == 1, "'stem.i' is Symbol");
     s = make_lstr("has space");
-    CHECK(irx_datatype(&s, 'S') == 0, "'has space' is not Symbol");
+    CHECK(irx_datatype(&s, 'S', NUMERIC_DIGITS_DEFAULT) == 0, "'has space' is not Symbol");
 
     s = make_lstr("123");
-    CHECK(irx_datatype(&s, 'W') == 1, "'123' is Whole");
+    CHECK(irx_datatype(&s, 'W', NUMERIC_DIGITS_DEFAULT) == 1, "'123' is Whole");
     s = make_lstr("-42");
-    CHECK(irx_datatype(&s, 'W') == 1, "'-42' is Whole (signed)");
+    CHECK(irx_datatype(&s, 'W', NUMERIC_DIGITS_DEFAULT) == 1, "'-42' is Whole (signed)");
     s = make_lstr("1.5");
-    CHECK(irx_datatype(&s, 'W') == 0, "'1.5' is not Whole");
+    CHECK(irx_datatype(&s, 'W', NUMERIC_DIGITS_DEFAULT) == 0, "'1.5' is not Whole");
 
     s = make_lstr("DEAD BEEF");
-    CHECK(irx_datatype(&s, 'X') == 1, "'DEAD BEEF' is Hex");
+    CHECK(irx_datatype(&s, 'X', NUMERIC_DIGITS_DEFAULT) == 1, "'DEAD BEEF' is Hex");
     s = make_lstr("GHOST");
-    CHECK(irx_datatype(&s, 'X') == 0, "'GHOST' is not Hex");
+    CHECK(irx_datatype(&s, 'X', NUMERIC_DIGITS_DEFAULT) == 0, "'GHOST' is not Hex");
 
     /* Unknown option returns 0. */
     s = make_lstr("anything");
-    CHECK(irx_datatype(&s, 'Q') == 0, "unknown option returns 0");
+    CHECK(irx_datatype(&s, 'Q', NUMERIC_DIGITS_DEFAULT) == 0, "unknown option returns 0");
 }
 
 /* ------------------------------------------------------------------ */

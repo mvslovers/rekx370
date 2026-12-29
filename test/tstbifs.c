@@ -1188,8 +1188,8 @@ static void test_phase_e_datatype(void)
     /* AC-E3: 'S' symbol. */
     EXPECT_OK("DATATYPE('myname','S')", "1",
               "AC-E3 DATATYPE('myname','S') -> 1");
-    EXPECT_OK("DATATYPE('42abc','S')", "0",
-              "AC-E3 DATATYPE('42abc','S') -> 0 (leading digit)");
+    EXPECT_OK("DATATYPE('42abc','S')", "1",
+              "AC-E3 DATATYPE('42abc','S') -> 1 (a symbol may start with a digit)");
     EXPECT_OK("DATATYPE('','S')", "0", "DATATYPE empty 'S' -> 0");
     EXPECT_OK("DATATYPE('has space','S')", "0",
               "DATATYPE 'has space','S' -> 0");
