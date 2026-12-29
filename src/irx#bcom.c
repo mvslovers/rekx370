@@ -50,7 +50,6 @@
 #define BCOM_MAX_CONSTS 512
 #define BCOM_MAX_SYMS   512
 #define BCOM_MAX_LPATCH 48
-#define BCOM_MAX_LABEL  33
 
 /* Initial sizes of the three growable tables.  Each doubles through
  * irxstor up to its BCOM_MAX_* ceiling, so a small exec pays for a
@@ -87,7 +86,7 @@ struct bc_loop_ctx
     int loop_top;
     int iterate_target;
     int iterate_known;
-    char label[BCOM_MAX_LABEL];
+    const struct irx_token *ctrl_var; /* NULL: no control variable */
     int leave_patches[BCOM_MAX_LPATCH];
     int leave_count;
     int iterate_patches[BCOM_MAX_LPATCH];
@@ -203,7 +202,7 @@ enum bc_unsup_reason
     BC_UNSUP_SELECT_BODY,          /* unexpected token in SELECT body   */
     BC_UNSUP_DO_CONTROL,           /* unsupported controlled-DO clause  */
     BC_UNSUP_ITERATE_TARGET,       /* ITERATE has no matching loop      */
-    BC_UNSUP_LEAVE_TARGET,         /* LEAVE has no matching loop/SELECT */
+    BC_UNSUP_LEAVE_TARGET,         /* LEAVE has no matching loop        */
     BC_UNSUP_TRACE_VALUE,          /* TRACE VALUE with empty expression */
     BC_UNSUP_TRACE_SETTING,        /* empty/invalid TRACE setting word  */
     BC_UNSUP_TRACE_FORM,           /* unsupported TRACE form            */
@@ -917,41 +916,27 @@ static void loop_set_iterate(struct bcom_ctx *ctx, struct bc_loop_ctx *f,
     f->iterate_count = 0;
 }
 
-/* Find the innermost true loop frame (not SELECT), optionally matching label. */
-static struct bc_loop_ctx *loop_find(struct bcom_ctx *ctx, const char *label)
+/* The loop that LEAVE or ITERATE acts on: the innermost repetitive DO
+ * or, with name, the innermost one that has this symbol as its control
+ * variable.  SELECT and a simple DO are not loops. */
+static struct bc_loop_ctx *loop_find(const struct bcom_ctx *ctx,
+                                     const struct irx_token *name)
 {
     int i;
-    if (label == NULL || label[0] == '\0')
-    {
-        for (i = ctx->loop_depth - 1; i >= 0; i--)
-        {
-            if (ctx->loops[i]->type != BCTL_SELECT)
-            {
-                return ctx->loops[i];
-            }
-        }
-        return NULL;
-    }
-    for (i = ctx->loop_depth - 1; i >= 0; i--)
-    {
-        if (ctx->loops[i]->type != BCTL_SELECT &&
-            strcmp(ctx->loops[i]->label, label) == 0)
-        {
-            return ctx->loops[i];
-        }
-    }
-    return NULL;
-}
 
-/* Find the innermost SELECT frame. */
-static struct bc_loop_ctx *select_frame(struct bcom_ctx *ctx)
-{
-    int i;
     for (i = ctx->loop_depth - 1; i >= 0; i--)
     {
-        if (ctx->loops[i]->type == BCTL_SELECT)
+        struct bc_loop_ctx *f = ctx->loops[i];
+
+        if (f->type == BCTL_SELECT || f->type == BCTL_DO_BLOCK)
         {
-            return ctx->loops[i];
+            continue;
+        }
+        if (name == NULL || (f->ctrl_var != NULL &&
+                             strcmp(f->ctrl_var->tok_upper,
+                                    name->tok_upper) == 0))
+        {
+            return f;
         }
     }
     return NULL;
@@ -3221,6 +3206,7 @@ static int emit_do_to_cond(struct bcom_ctx *ctx, int si_var, int si_lim,
  * variables of its phrases, -1 for a phrase that is absent. */
 struct bc_do_ctrl
 {
+    const struct irx_token *name; /* the symbol of the control variable */
     int var;
     int lim;   /* TO  */
     int step;  /* BY  */
@@ -3249,6 +3235,7 @@ static void bc_do_control(struct bcom_ctx *ctx, struct bc_do_ctrl *c)
     const char *vname = (t->tok_upper != NULL) ? t->tok_upper : t->tok_text;
     int serial = ctx->do_serial++;
 
+    c->name = t;
     c->var = add_sym(ctx, vname);
     if (c->var < 0)
     {
@@ -3299,7 +3286,7 @@ static void C_do_bc(struct bcom_ctx *ctx)
 {
     /* bc_stmt has just recorded the DO clause itself. */
     int do_clause = ctx->lmap_count - 1;
-    struct bc_do_ctrl c = {-1, -1, -1, -1};
+    struct bc_do_ctrl c = {NULL, -1, -1, -1, -1};
     struct bc_loop_ctx *lf;
     int loop_top;
     int loop_type = BCTL_DO_FOREVER;
@@ -3379,6 +3366,7 @@ static void C_do_bc(struct bcom_ctx *ctx)
     {
         return;
     }
+    lf->ctrl_var = c.name;
 
     /* ---- Once, before loop_top ------------------------------------ */
 
@@ -3566,29 +3554,36 @@ static void C_do_bc(struct bcom_ctx *ctx)
 /*  ITERATE / LEAVE                                                   */
 /* ================================================================== */
 
+/* The target of LEAVE or ITERATE, NULL if there is none.  Behind the
+ * keyword stands nothing or one variable symbol; the token walk reports
+ * everything else. */
+static struct bc_loop_ctx *bc_loop_target(struct bcom_ctx *ctx)
+{
+    const struct irx_token *name = NULL;
+
+    if (!tok_ends_clause(ctx))
+    {
+        name = tok_at(ctx, 0);
+        if (name->tok_type != TOK_SYMBOL || (name->tok_flags & TOKF_CONSTANT))
+        {
+            return NULL;
+        }
+        ctx->pos++;
+        if (!tok_ends_clause(ctx))
+        {
+            return NULL;
+        }
+    }
+    return loop_find(ctx, name);
+}
+
 static void C_iterate_bc(struct bcom_ctx *ctx)
 {
-    char label[BCOM_MAX_LABEL];
     struct bc_loop_ctx *lf;
 
     ctx->pos++; /* consume ITERATE */
 
-    label[0] = '\0';
-    if (tok_type_at(ctx, 0, TOK_SYMBOL) && !tok_ends_clause(ctx))
-    {
-        const struct irx_token *t = tok_at(ctx, 0);
-        const char *up = (t->tok_upper != NULL) ? t->tok_upper : t->tok_text;
-        int n = (int)strlen(up);
-        if (n >= BCOM_MAX_LABEL)
-        {
-            n = BCOM_MAX_LABEL - 1;
-        }
-        memcpy(label, up, (size_t)n);
-        label[n] = '\0';
-        ctx->pos++;
-    }
-
-    lf = loop_find(ctx, label[0] ? label : NULL);
+    lf = bc_loop_target(ctx);
     if (lf == NULL)
     {
         BC_FAIL_UNSUP(ctx, BC_UNSUP_ITERATE_TARGET);
@@ -3613,37 +3608,16 @@ static void C_iterate_bc(struct bcom_ctx *ctx)
 
 static void C_leave_bc(struct bcom_ctx *ctx)
 {
-    char label[BCOM_MAX_LABEL];
     struct bc_loop_ctx *lf;
     int jmp;
 
     ctx->pos++; /* consume LEAVE */
 
-    label[0] = '\0';
-    if (tok_type_at(ctx, 0, TOK_SYMBOL) && !tok_ends_clause(ctx))
-    {
-        const struct irx_token *t = tok_at(ctx, 0);
-        const char *up = (t->tok_upper != NULL) ? t->tok_upper : t->tok_text;
-        int n = (int)strlen(up);
-        if (n >= BCOM_MAX_LABEL)
-        {
-            n = BCOM_MAX_LABEL - 1;
-        }
-        memcpy(label, up, (size_t)n);
-        label[n] = '\0';
-        ctx->pos++;
-    }
-
-    lf = loop_find(ctx, label[0] ? label : NULL);
+    lf = bc_loop_target(ctx);
     if (lf == NULL)
     {
-        /* Fall back to innermost SELECT */
-        lf = select_frame(ctx);
-        if (lf == NULL)
-        {
-            BC_FAIL_UNSUP(ctx, BC_UNSUP_LEAVE_TARGET);
-            return;
-        }
+        BC_FAIL_UNSUP(ctx, BC_UNSUP_LEAVE_TARGET);
+        return;
     }
 
     jmp = emit_jmp_op(ctx, OP_LEAVE);
@@ -4767,7 +4741,7 @@ static const char *const bc_unsup_text[BC_UNSUP_COUNT] = {
     [BC_UNSUP_SELECT_BODY] = "unexpected token in SELECT",
     [BC_UNSUP_DO_CONTROL] = "unsupported controlled DO",
     [BC_UNSUP_ITERATE_TARGET] = "ITERATE has no matching loop",
-    [BC_UNSUP_LEAVE_TARGET] = "LEAVE has no matching loop/SELECT",
+    [BC_UNSUP_LEAVE_TARGET] = "LEAVE has no matching loop",
     [BC_UNSUP_TRACE_VALUE] = "TRACE VALUE with empty expression",
     [BC_UNSUP_TRACE_SETTING] = "invalid TRACE setting",
     [BC_UNSUP_TRACE_FORM] = "unsupported TRACE form",

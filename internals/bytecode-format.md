@@ -248,6 +248,12 @@ exit:
   level deeper for that reason.
 - ITERATE: `OP_ITERATE` to `iterate:` (to `top:` if nothing stands behind the body).
 - LEAVE: `OP_LEAVE` to `exit:`.
+- The target of both is chosen at compile time: the innermost repetitive DO
+  around the clause or, with a name, the innermost one with that control
+  variable.  SELECT and a simple DO are not loops.  Without such a loop the
+  exec falls back to the token walk, which raises the error when the clause
+  runs.  Labels are compiled at the top level only, so the code of a routine
+  never sits inside a loop and it cannot reach a loop of its caller.
 
 ### 3.7 Phase 4 — CALL/RETURN (WP-BC-04)
 

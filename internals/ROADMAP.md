@@ -195,6 +195,12 @@ whole-program fallback to token-walk.
   the eval stack goes back to the height it had at the routine's entry
   (SC28-1883-0 p.62, p.150). PROCEDURE after SIGNAL is error 17. Not a
   fallback gate; listed here as fixed.
+- ~~**#369**, **#374**, **#354**~~ — `LEAVE` and `ITERATE` picked the wrong
+  loop: a name was not matched with the control variable, a simple `DO` group
+  was taken for a loop, and a routine reached the loops of its caller. **Done**
+  (2026-12-29): both paths act on the repetitive loops of the current routine
+  only, by control variable (SC28-1883-0 p.44, p.45). Not a fallback gate;
+  listed here as fixed.
 - ~~**WP-BC-NUMERIC**~~ — `NUMERIC DIGITS/FUZZ/FORM` statement (PR #188, 2026-06-03).
   Writes `wkbi_digits/fuzz/form` in the VM; the arith engine and the OC-ARITH/OC-12
   fast-path gates read them automatically. The gates correctly disable the integer

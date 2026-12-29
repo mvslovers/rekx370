@@ -20,6 +20,7 @@
 /* ================================================================== */
 
 struct irx_parser;
+struct irx_token;
 struct irx_vpool; /* used by FRAME_CALL for PROCEDURE EXPOSE (WP-17) */
 
 /* ================================================================== */
@@ -98,6 +99,9 @@ struct irx_exec_frame
      * them for its next loop and irx_ctrl_cleanup frees them. */
     char ctrl_name[CTRL_NAME_MAX];
     int ctrl_name_len;
+    /* Its symbol in the DO clause, NULL for every other repetitor.
+     * LEAVE and ITERATE compare the name they are given with it. */
+    const struct irx_token *ctrl_tok;
     Lstr ctrl_to;    /* limit (inclusive), if has_to          */
     Lstr ctrl_by;    /* step                                  */
     int has_to;      /* 1 = TO phrase present                 */
@@ -110,10 +114,6 @@ struct irx_exec_frame
     /* The conditional phrase, if any. */
     int do_cond;      /* none, WHILE or UNTIL                 */
     int cond_tok_pos; /* tok_pos of the WHILE/UNTIL expression */
-
-    /* Label associated with this DO (for ITERATE/LEAVE label) */
-    char do_label[CTRL_NAME_MAX];
-    int do_label_len;
 
     /* --- FRAME_CALL fields --------------------------------------- */
     int call_return_pos; /* tok_pos to resume after RETURN         */
@@ -145,11 +145,6 @@ struct irx_exec_stack
     int top; /* number of active frames        */
     int cap; /* allocated frame slots          */
     struct lstr_alloc *alloc;
-
-    /* "Last label seen" — cleared by kw_do after pick-up. Used to
-     * associate a label clause with the immediately following DO. */
-    char last_label[CTRL_NAME_MAX];
-    int last_label_len;
 
     /* SIGNAL ON ERROR / FAILURE settings in effect. */
     struct irx_trap_state traps;
@@ -198,11 +193,12 @@ struct irx_exec_frame *irx_ctrl_frame_top(
 /* Pop the topmost frame. No-op if stack is empty. */
 void irx_ctrl_frame_pop(struct irx_parser *p) asm("IRXCTLFO");
 
-/* Find the innermost DO frame, optionally matching a specific label.
- * label/len may be NULL/0 to find the innermost DO regardless of label.
+/* Find the loop that LEAVE and ITERATE act on: the innermost active
+ * repetitive DO of the current routine or, with name, the innermost one
+ * that has this symbol as its control variable (SC28-1883-0 p.44, p.45).
+ * A simple DO is not a loop.  name may be NULL.
  * Returns frame index (>= 0) or -1 if not found. */
 int irx_ctrl_find_do(struct irx_parser *p,
-                     const char *label,
-                     int label_len) asm("IRXCTLFD");
+                     const struct irx_token *name) asm("IRXCTLFD");
 
 #endif /* IRXCTRL_H */
