@@ -1521,14 +1521,46 @@ static int kw_leave(struct irx_parser *p)
 }
 
 /* ------------------------------------------------------------------ */
+/*  The condition of IF and WHEN                                      */
+/* ------------------------------------------------------------------ */
+
+/* Evaluate the condition, consume THEN and stop at the instruction
+ * behind it. */
+static int eval_condition(struct irx_parser *p, int *cond_true)
+{
+    Lstr cond;
+    long cond_val = 0;
+    int rc;
+
+    Lzeroinit(&cond);
+    rc = eval_stopping_at(p, IRX_STOP_THEN, &cond);
+    if (rc != IRXPARS_OK)
+    {
+        Lfree(p->alloc, &cond);
+        return rc;
+    }
+    lstr_to_long(&cond, &cond_val);
+    *cond_true = (cond_val != 0);
+    Lfree(p->alloc, &cond);
+
+    /* THEN is required; clause ends may stand in front of it. */
+    skip_terminators(p);
+    if (!sym_matches(cur_tok(p), "THEN"))
+    {
+        return fail(p, IRXPARS_SYNTAX);
+    }
+    advance_tok(p);
+
+    return to_body(p);
+}
+
+/* ------------------------------------------------------------------ */
 /*  IF expr THEN clause_or_block [ELSE clause_or_block]               */
 /* ------------------------------------------------------------------ */
 
 static int kw_if(struct irx_parser *p)
 {
-    Lstr cond;
-    long cond_val = 0;
-    int cond_true;
+    int cond_true = 0;
     int rc;
 
     /* Each IF recurses on the C stack for the clause after THEN or
@@ -1539,26 +1571,7 @@ static int kw_if(struct irx_parser *p)
         return fail(p, IRXPARS_SYNTAX);
     }
 
-    Lzeroinit(&cond);
-    rc = eval_stopping_at(p, IRX_STOP_THEN, &cond);
-    if (rc != IRXPARS_OK)
-    {
-        Lfree(p->alloc, &cond);
-        return rc;
-    }
-    lstr_to_long(&cond, &cond_val);
-    cond_true = (cond_val != 0);
-    Lfree(p->alloc, &cond);
-
-    /* THEN is required; clause ends may stand in front of it. */
-    skip_terminators(p);
-    if (!sym_matches(cur_tok(p), "THEN"))
-    {
-        return fail(p, IRXPARS_SYNTAX);
-    }
-    advance_tok(p); /* consume THEN */
-
-    rc = to_body(p);
+    rc = eval_condition(p, &cond_true);
     if (rc != IRXPARS_OK)
     {
         return rc;
@@ -1669,9 +1682,7 @@ static int goto_select_end(struct irx_parser *p,
 static int kw_when(struct irx_parser *p)
 {
     struct irx_exec_frame *f = irx_ctrl_frame_top(p);
-    Lstr cond;
-    long cond_val = 0;
-    int cond_true;
+    int cond_true = 0;
     int rc;
 
     if (f == NULL || f->frame_type != FRAME_SELECT)
@@ -1684,26 +1695,7 @@ static int kw_when(struct irx_parser *p)
         return goto_select_end(p, f);
     }
 
-    Lzeroinit(&cond);
-    rc = eval_stopping_at(p, IRX_STOP_THEN, &cond);
-    if (rc != IRXPARS_OK)
-    {
-        Lfree(p->alloc, &cond);
-        return rc;
-    }
-    lstr_to_long(&cond, &cond_val);
-    cond_true = (cond_val != 0);
-    Lfree(p->alloc, &cond);
-
-    /* Consume THEN */
-    skip_terminators(p);
-    if (!sym_matches(cur_tok(p), "THEN"))
-    {
-        return fail(p, IRXPARS_SYNTAX);
-    }
-    advance_tok(p);
-
-    rc = to_body(p);
+    rc = eval_condition(p, &cond_true);
     if (rc != IRXPARS_OK)
     {
         return rc;
