@@ -27,7 +27,8 @@
 /*  Every evaluation stack entry is 24 bytes:                        */
 /*    str        — always valid; canonical string form of the value  */
 /*    type_cache — 0=none, or one of IRXBC_STACK_* below             */
-/*    int_cache  — integer fast-path (valid when type_cache==LINTEGER)*/
+/*    int_cache  — integer fast-path, valid when type_cache is       */
+/*                 IRXBC_STACK_LINTEGER                              */
 /*                                                                    */
 /*  On OP_STORE, type_cache is written to the variable pool so a     */
 /*  subsequent OP_LOAD can repopulate the cache slot without a        */

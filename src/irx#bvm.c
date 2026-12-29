@@ -262,7 +262,7 @@ static void vcache_flush(struct vpool_cache_slot *var_cache, int n_syms)
 /* ================================================================== */
 
 /* Copy a PLstr to an Lstr by value (used for call frame arg saving). */
-static int vm_lstr_copy(struct lstr_alloc *alloc, Lstr *dst, PLstr src)
+static int lstr_copy(struct lstr_alloc *alloc, Lstr *dst, PLstr src)
 {
     size_t len = Llen(src);
 
@@ -2811,7 +2811,7 @@ int irx_bc_execute(struct envblock *envblock,
                                 continue;
                             }
                             PLstr src = stack[sp - nargs + ci].str;
-                            if (vm_lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
+                            if (lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
                             {
                                 vm_rc = IRXBC_ERR_STOR;
                                 goto done;
@@ -2975,7 +2975,7 @@ int irx_bc_execute(struct envblock *envblock,
                                 continue;
                             }
                             PLstr src = stack[sp - nargs + ci].str;
-                            if (vm_lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
+                            if (lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
                             {
                                 vm_rc = IRXBC_ERR_STOR;
                                 goto done;
