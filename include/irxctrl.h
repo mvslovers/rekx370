@@ -12,8 +12,8 @@
 #ifndef IRXCTRL_H
 #define IRXCTRL_H
 
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 /* ================================================================== */
 /*  Forward declarations                                              */
@@ -102,8 +102,8 @@ struct irx_exec_frame
     /* Its symbol in the DO clause, NULL for every other repetitor.
      * LEAVE and ITERATE compare the name they are given with it. */
     const struct irx_token *ctrl_tok;
-    Lstr ctrl_to;    /* limit (inclusive), if has_to          */
-    Lstr ctrl_by;    /* step                                  */
+    lstr_t ctrl_to;  /* limit (inclusive), if has_to          */
+    lstr_t ctrl_by;  /* step                                  */
     int has_to;      /* 1 = TO phrase present                 */
     int by_negative; /* 1 = step is negative                  */
 
@@ -121,7 +121,7 @@ struct irx_exec_frame
 
     /* WP-17: PROCEDURE EXPOSE */
     struct irx_vpool *saved_vpool;     /* caller's vpool before PROCEDURE   */
-    Lstr *saved_args;                  /* caller's call_args array           */
+    lstr_t *saved_args;                /* caller's call_args array           */
     int *saved_arg_exists;             /* caller's call_arg_exists array     */
     int saved_argc;                    /* caller's call_argc                 */
     int procedure_allowed;             /* 1 = PROCEDURE may follow next    */

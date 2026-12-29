@@ -102,7 +102,7 @@ static inline unsigned int cond_for_failure(unsigned int enabled)
 /*  sufficient.                                                       */
 /*                                                                    */
 /*  Bucket capacities (16, 32, 64, 128) match lstring370's            */
-/*  round_capacity() growth sequence — the only sizes the Lfx         */
+/*  round_capacity() growth sequence — the only sizes the lstr_reserve */
 /*  callback ever passes.  A size outside this set bypasses the pool. */
 /* ================================================================== */
 
@@ -187,7 +187,7 @@ struct irx_wkblk_int
     /* --- lstring370 allocator bridge (WP-11b) ----------------------- */
     /* Opaque pointer to a `struct lstr_alloc` allocated via irxstor.
      * Set lazily by irx_lstr_init(); freed by irxterm(). Consumers
-     * that need the concrete type must include <lstring.h>.          */
+     * that need the concrete type must include <lstr.h>.             */
     void *wkbi_lstr_alloc;
 
     /* --- Condition tracking (WP-20) --- */

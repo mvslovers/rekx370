@@ -13,7 +13,7 @@
 #ifndef IRXBIFS_H
 #define IRXBIFS_H
 
-#include "lstring.h"
+#include "lstr.h"
 
 struct irx_parser;
 
@@ -24,7 +24,7 @@ struct irx_parser;
  * Returns 0 on success; -1 on error (SYNTAX 40.23 already raised).
  *
  * asm() alias required: cross-module entry point, name > 8 chars. */
-int parse_trace_option(struct irx_parser *p, PLstr opt,
+int parse_trace_option(struct irx_parser *p, lstr_t *opt,
                        char *letter_out, int *toggle_out) asm("IRXPTOPT");
 
 #endif /* IRXBIFS_H */

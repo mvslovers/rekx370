@@ -18,7 +18,7 @@
 #include "irxlstr.h"
 #include "irxtokn.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 /* ------------------------------------------------------------------ */
 /*  Allocator bridge                                                  */
@@ -64,7 +64,7 @@ static void rexx_lstr_dealloc_raw(void *ptr, size_t size, void *ctx)
 /*    bucket 2 →  64 bytes                                            */
 /*    bucket 3 → 128 bytes                                            */
 /*                                                                    */
-/*  Lfx always calls the allocator with a size that is already        */
+/*  lstr_reserve always calls the allocator with a size that is already */
 /*  rounded to one of these values, so pool_bucket_for is exact.      */
 /*  Sizes outside these four values bypass the pool entirely.         */
 /*                                                                    */
@@ -296,16 +296,16 @@ static int classify_number(const unsigned char *p, size_t n)
     return (saw_dot || saw_exp) ? LNUM_REAL : LNUM_INTEGER;
 }
 
-int _Lisnum(PLstr s)
+int _Lisnum(lstr_t *s)
 {
-    if (s == NULL || s->pstr == NULL || s->len == 0)
+    if (s == NULL || s->data == NULL || s->len == 0)
     {
         return LNUM_NOT_NUM;
     }
-    return classify_number(s->pstr, s->len);
+    return classify_number(s->data, s->len);
 }
 
-int irx_lstr_to_long(PLstr s, long *out)
+int irx_lstr_to_long(lstr_t *s, long *out)
 {
     char buf[48];
     char *end;
@@ -321,20 +321,20 @@ int irx_lstr_to_long(PLstr s, long *out)
     /* Copy the number without its blanks, also the ones after the sign,
      * which strtol() does not accept. */
     last = s->len;
-    while (first < last && (s->pstr[first] == ' ' || s->pstr[first] == '\t'))
+    while (first < last && (s->data[first] == ' ' || s->data[first] == '\t'))
     {
         first++;
     }
     while (last > first &&
-           (s->pstr[last - 1] == ' ' || s->pstr[last - 1] == '\t'))
+           (s->data[last - 1] == ' ' || s->data[last - 1] == '\t'))
     {
         last--;
     }
-    if (first < last && (s->pstr[first] == '+' || s->pstr[first] == '-'))
+    if (first < last && (s->data[first] == '+' || s->data[first] == '-'))
     {
-        buf[len++] = (char)s->pstr[first++];
+        buf[len++] = (char)s->data[first++];
         while (first < last &&
-               (s->pstr[first] == ' ' || s->pstr[first] == '\t'))
+               (s->data[first] == ' ' || s->data[first] == '\t'))
         {
             first++;
         }
@@ -343,7 +343,7 @@ int irx_lstr_to_long(PLstr s, long *out)
     {
         return 0;
     }
-    memcpy(buf + len, s->pstr + first, last - first);
+    memcpy(buf + len, s->data + first, last - first);
     buf[len + (last - first)] = '\0';
 
     v = strtol(buf, &end, 10);
@@ -514,9 +514,9 @@ static int is_whole_value(const unsigned char *p, size_t n, int digits)
     return last < point && point - first <= digits;
 }
 
-int irx_datatype(PLstr s, char option, int digits)
+int irx_datatype(lstr_t *s, char option, int digits)
 {
-    if (s == NULL || s->pstr == NULL || s->len == 0)
+    if (s == NULL || s->data == NULL || s->len == 0)
     {
         return option == 'X' || option == 'x';
     }
@@ -526,42 +526,42 @@ int irx_datatype(PLstr s, char option, int digits)
         case '\0':
         case 'N':
         case 'n':
-            return classify_number(s->pstr, s->len) != LNUM_NOT_NUM;
+            return classify_number(s->data, s->len) != LNUM_NOT_NUM;
 
         case 'A':
         case 'a':
-            return all_match(s->pstr, s->len, is_alnum);
+            return all_match(s->data, s->len, is_alnum);
 
         case 'B':
         case 'b':
-            return all_match(s->pstr, s->len, is_binary_char);
+            return all_match(s->data, s->len, is_binary_char);
 
         case 'L':
         case 'l':
-            return all_match(s->pstr, s->len, is_lower);
+            return all_match(s->data, s->len, is_lower);
 
         case 'M':
         case 'm':
-            return all_match(s->pstr, s->len, is_alpha);
+            return all_match(s->data, s->len, is_alpha);
 
         case 'S':
         case 's':
             /* Any symbol, also a number or a constant symbol such as
              * '3d' or '.x'. SYMBOL() asks for more (is_rexx_symbol). */
-            return all_match(s->pstr, s->len, irx_is_symbol_char);
+            return all_match(s->data, s->len, irx_is_symbol_char);
 
         case 'U':
         case 'u':
-            return all_match(s->pstr, s->len, is_upper);
+            return all_match(s->data, s->len, is_upper);
 
         case 'W':
         case 'w':
-            return classify_number(s->pstr, s->len) != LNUM_NOT_NUM &&
-                   is_whole_value(s->pstr, s->len, digits);
+            return classify_number(s->data, s->len) != LNUM_NOT_NUM &&
+                   is_whole_value(s->data, s->len, digits);
 
         case 'X':
         case 'x':
-            return check_hex(s->pstr, s->len);
+            return check_hex(s->data, s->len);
 
         default:
             return 0;

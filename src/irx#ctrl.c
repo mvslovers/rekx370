@@ -178,8 +178,8 @@ void irx_ctrl_cleanup(struct irx_parser *p)
         {
             for (int i = 0; i < es->cap; i++)
             {
-                Lfree(es->alloc, &es->frames[i].ctrl_to);
-                Lfree(es->alloc, &es->frames[i].ctrl_by);
+                lstr_free(es->alloc, &es->frames[i].ctrl_to);
+                lstr_free(es->alloc, &es->frames[i].ctrl_by);
             }
             es->alloc->dealloc(es->frames,
                                (size_t)es->cap * sizeof(struct irx_exec_frame),
@@ -286,8 +286,8 @@ struct irx_exec_frame *irx_ctrl_frame_push(struct irx_parser *p,
     }
     frame = &es->frames[es->top++];
     /* The strings of the slot stay for the next loop here. */
-    Lstr ctrl_to = frame->ctrl_to;
-    Lstr ctrl_by = frame->ctrl_by;
+    lstr_t ctrl_to = frame->ctrl_to;
+    lstr_t ctrl_by = frame->ctrl_by;
     memset(frame, 0, sizeof(*frame));
     frame->ctrl_to = ctrl_to;
     frame->ctrl_by = ctrl_by;

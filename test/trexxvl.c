@@ -21,7 +21,7 @@
 
 #include "irx.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 /* Call IRXTERM (entry from __load) with R0 = env; see test/trxcall.asm.
  * Mirror of httprexx HRXCALL. */
@@ -35,12 +35,12 @@ extern int trx_callv(void *ep, void *vlist) asm("TRXCALLV");
 int main(void);
 
 /* WTO each SAY line so a successful run is visible in the joblog. */
-static int repro_io(int function, PLstr data, struct envblock *env)
+static int repro_io(int function, lstr_t *data, struct envblock *env)
 {
     (void)env;
-    if (function == RXFWRITE && data != NULL && Lpstr(data) != NULL)
+    if (function == RXFWRITE && data != NULL && lstr_data(data) != NULL)
     {
-        wtof("TREXXVL SAY: %.*s", (int)Llen(data), (char *)Lpstr(data));
+        wtof("TREXXVL SAY: %.*s", (int)lstr_len(data), (char *)lstr_data(data));
     }
     return 0;
 }

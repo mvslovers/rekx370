@@ -52,7 +52,7 @@
 /* commas in f(a,,b), f(,b), or f(a,) (WP-BC-ARGOMIT).  It pushes a   */
 /* sentinel stack slot (empty string + type_cache OMITTED) consumed   */
 /* by the very next OP_CALL / OP_CALL_BIF.  For a BIF the slot is     */
-/* delivered as a non-NULL empty Lstr (identical to the token-walk    */
+/* delivered as a non-NULL empty lstr_t (identical to the token-walk  */
 /* interpreter); for an internal routine it sets arg_exists[i]=0 so   */
 /* ARG(i,'O')/PARSE ARG see the argument as omitted, NOT a present    */
 /* empty string. */

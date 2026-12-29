@@ -22,7 +22,7 @@
 #include "irxfunc.h"
 #include "irxpars.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                         */
@@ -37,7 +37,6 @@
 
 /* Decimal radix for whole-number parsing.                             */
 #define BIF_RADIX 10
-
 
 /* ================================================================== */
 /*  Argument-validation helpers                                       */
@@ -73,7 +72,7 @@ static const char *mkdesc(char *buf, size_t cap, const char *bif_name,
     return buf;
 }
 
-int irx_bif_require_arg(struct irx_parser *p, int argc, PLstr *argv,
+int irx_bif_require_arg(struct irx_parser *p, int argc, lstr_t **argv,
                         int idx, const char *bif_name)
 {
     char desc[BIF_DESC_BUF];
@@ -87,7 +86,7 @@ int irx_bif_require_arg(struct irx_parser *p, int argc, PLstr *argv,
     return BIF_FAIL;
 }
 
-static int parse_whole(PLstr s, long *out)
+static int parse_whole(lstr_t *s, long *out)
 {
     if (s == NULL || s->len == 0)
     {
@@ -95,9 +94,9 @@ static int parse_whole(PLstr s, long *out)
     }
     size_t i = 0;
     int neg = 0;
-    if (i < s->len && (s->pstr[i] == '+' || s->pstr[i] == '-'))
+    if (i < s->len && (s->data[i] == '+' || s->data[i] == '-'))
     {
-        neg = (s->pstr[i] == '-');
+        neg = (s->data[i] == '-');
         i++;
     }
     if (i >= s->len)
@@ -107,7 +106,7 @@ static int parse_whole(PLstr s, long *out)
     long v = 0;
     for (; i < s->len; i++)
     {
-        unsigned char c = s->pstr[i];
+        unsigned char c = s->data[i];
         if (c < '0' || c > '9')
         {
             return -1;
@@ -130,7 +129,7 @@ static int parse_whole(PLstr s, long *out)
     return 0;
 }
 
-int irx_bif_whole_nonneg(struct irx_parser *p, PLstr *argv,
+int irx_bif_whole_nonneg(struct irx_parser *p, lstr_t **argv,
                          int idx, const char *bif_name, long *out)
 {
     char desc[BIF_DESC_BUF];
@@ -146,7 +145,7 @@ int irx_bif_whole_nonneg(struct irx_parser *p, PLstr *argv,
     return 0;
 }
 
-int irx_bif_whole_positive(struct irx_parser *p, PLstr *argv,
+int irx_bif_whole_positive(struct irx_parser *p, lstr_t **argv,
                            int idx, const char *bif_name, long *out)
 {
     char desc[BIF_DESC_BUF];
@@ -162,7 +161,7 @@ int irx_bif_whole_positive(struct irx_parser *p, PLstr *argv,
     return 0;
 }
 
-int irx_bif_opt_whole(struct irx_parser *p, int argc, PLstr *argv,
+int irx_bif_opt_whole(struct irx_parser *p, int argc, lstr_t **argv,
                       int idx, const char *bif_name,
                       long default_val, long *out)
 {
@@ -174,7 +173,7 @@ int irx_bif_opt_whole(struct irx_parser *p, int argc, PLstr *argv,
     return irx_bif_whole_nonneg(p, argv, idx, bif_name, out);
 }
 
-int irx_bif_opt_char(struct irx_parser *p, int argc, PLstr *argv,
+int irx_bif_opt_char(struct irx_parser *p, int argc, lstr_t **argv,
                      int idx, const char *bif_name,
                      char default_char, char *out)
 {
@@ -191,11 +190,11 @@ int irx_bif_opt_char(struct irx_parser *p, int argc, PLstr *argv,
                               "argument must be a single character"));
         return BIF_FAIL;
     }
-    *out = (char)argv[idx]->pstr[0];
+    *out = (char)argv[idx]->data[0];
     return 0;
 }
 
-int irx_bif_opt_option(struct irx_parser *p, int argc, PLstr *argv,
+int irx_bif_opt_option(struct irx_parser *p, int argc, lstr_t **argv,
                        int idx, const char *bif_name,
                        const char *allowed, char default_opt, char *out)
 {
@@ -213,7 +212,7 @@ int irx_bif_opt_option(struct irx_parser *p, int argc, PLstr *argv,
         return BIF_FAIL;
     }
 
-    unsigned char c = argv[idx]->pstr[0];
+    unsigned char c = argv[idx]->data[0];
     if (islower(c))
     {
         c = (unsigned char)toupper(c);

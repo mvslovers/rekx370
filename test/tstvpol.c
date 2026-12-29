@@ -20,8 +20,8 @@
 #include <string.h>
 
 #include "irxvpool.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -48,22 +48,22 @@ static int tests_failed = 0;
     } while (0)
 
 /* ------------------------------------------------------------------ */
-/*  Helpers: manipulate Lstr via the library                          */
+/*  Helpers: manipulate lstr_t via the library                        */
 /* ------------------------------------------------------------------ */
 
-static void set_lstr(struct lstr_alloc *a, Lstr *s, const char *cstr)
+static void set_lstr(struct lstr_alloc *a, lstr_t *s, const char *cstr)
 {
-    Lscpy(a, s, cstr);
+    lstr_set_cstr(a, s, cstr);
 }
 
-static int lstr_eq_cstr(const Lstr *s, const char *cstr)
+static int lstr_eq_cstr(const lstr_t *s, const char *cstr)
 {
     size_t n = strlen(cstr);
     if (s->len != n)
     {
         return 0;
     }
-    return memcmp(s->pstr, cstr, n) == 0;
+    return memcmp(s->data, cstr, n) == 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -110,16 +110,16 @@ static void test_basic_set_get_drop(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool;
-    Lstr name, value, out;
+    lstr_t name, value, out;
 
     printf("\n--- Test: set/get/drop for simple variables ---\n");
 
     pool = vpool_create(a, NULL);
     CHECK(pool != NULL, "vpool_create returns non-NULL");
 
-    Lzeroinit(&name);
-    Lzeroinit(&value);
-    Lzeroinit(&out);
+    lstr_init(&name);
+    lstr_init(&value);
+    lstr_init(&out);
     set_lstr(a, &name, "X");
     set_lstr(a, &value, "42");
 
@@ -143,9 +143,9 @@ static void test_basic_set_get_drop(void)
     CHECK(vpool_exists(pool, &name) == 0,
           "vpool_exists(X) after drop == 0");
 
-    Lfree(a, &name);
-    Lfree(a, &value);
-    Lfree(a, &out);
+    lstr_free(a, &name);
+    lstr_free(a, &value);
+    lstr_free(a, &out);
     vpool_destroy(pool);
 }
 
@@ -157,14 +157,14 @@ static void test_stem_default(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool;
-    Lstr name, value, out;
+    lstr_t name, value, out;
 
     printf("\n--- Test: stem-default lookup ---\n");
 
     pool = vpool_create(a, NULL);
-    Lzeroinit(&name);
-    Lzeroinit(&value);
-    Lzeroinit(&out);
+    lstr_init(&name);
+    lstr_init(&value);
+    lstr_init(&out);
 
     /* Set STEM. = 'default' */
     set_lstr(a, &name, "STEM.");
@@ -197,9 +197,9 @@ static void test_stem_default(void)
     CHECK(vpool_get(pool, &name, &out) == VPOOL_NOT_FOUND,
           "non-compound missing var -> NOT_FOUND");
 
-    Lfree(a, &name);
-    Lfree(a, &value);
-    Lfree(a, &out);
+    lstr_free(a, &name);
+    lstr_free(a, &value);
+    lstr_free(a, &out);
     vpool_destroy(pool);
 }
 
@@ -211,16 +211,16 @@ static void test_resize(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool;
-    Lstr name, value, out;
+    lstr_t name, value, out;
     int i;
     int all_ok;
 
     printf("\n--- Test: dynamic resize with 5000 entries ---\n");
 
     pool = vpool_create(a, NULL);
-    Lzeroinit(&name);
-    Lzeroinit(&value);
-    Lzeroinit(&out);
+    lstr_init(&name);
+    lstr_init(&value);
+    lstr_init(&out);
 
     CHECK(pool->bucket_count == 67, "initial bucket count is 67");
 
@@ -254,9 +254,9 @@ static void test_resize(void)
     vpool_get(pool, &name, &out);
     CHECK(lstr_eq_cstr(&out, "val4999"), "V4999 survives resizes");
 
-    Lfree(a, &name);
-    Lfree(a, &value);
-    Lfree(a, &out);
+    lstr_free(a, &name);
+    lstr_free(a, &value);
+    lstr_free(a, &out);
     vpool_destroy(pool);
 }
 
@@ -268,14 +268,14 @@ static void test_large_load(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool;
-    Lstr name, value;
+    lstr_t name, value;
     int i;
 
     printf("\n--- Test: 10000 variables, load factor below 4 ---\n");
 
     pool = vpool_create(a, NULL);
-    Lzeroinit(&name);
-    Lzeroinit(&value);
+    lstr_init(&name);
+    lstr_init(&value);
 
     for (i = 0; i < 10000; i++)
     {
@@ -292,8 +292,8 @@ static void test_large_load(void)
            load, pool->bucket_count);
     CHECK(load < 4.0, "load factor stays below 4");
 
-    Lfree(a, &name);
-    Lfree(a, &value);
+    lstr_free(a, &name);
+    lstr_free(a, &value);
     vpool_destroy(pool);
 }
 
@@ -306,16 +306,16 @@ static void test_scope_isolation(void)
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *parent;
     struct irx_vpool *child;
-    Lstr name, value, out;
+    lstr_t name, value, out;
 
     printf("\n--- Test: PROCEDURE scope isolation ---\n");
 
     parent = vpool_create(a, NULL);
     child = vpool_create(a, parent);
 
-    Lzeroinit(&name);
-    Lzeroinit(&value);
-    Lzeroinit(&out);
+    lstr_init(&name);
+    lstr_init(&value);
+    lstr_init(&out);
 
     set_lstr(a, &name, "PARENT_VAR");
     set_lstr(a, &value, "parent_val");
@@ -331,9 +331,9 @@ static void test_scope_isolation(void)
     CHECK(vpool_get(parent, &name, &out) == VPOOL_OK,
           "parent still sees PARENT_VAR");
 
-    Lfree(a, &name);
-    Lfree(a, &value);
-    Lfree(a, &out);
+    lstr_free(a, &name);
+    lstr_free(a, &value);
+    lstr_free(a, &out);
     vpool_destroy(child);
     vpool_destroy(parent);
 }
@@ -347,16 +347,16 @@ static void test_expose_var(void)
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *parent;
     struct irx_vpool *child;
-    Lstr name, value, out;
+    lstr_t name, value, out;
 
     printf("\n--- Test: EXPOSE single variable ---\n");
 
     parent = vpool_create(a, NULL);
     child = vpool_create(a, parent);
 
-    Lzeroinit(&name);
-    Lzeroinit(&value);
-    Lzeroinit(&out);
+    lstr_init(&name);
+    lstr_init(&value);
+    lstr_init(&out);
 
     /* Parent already has Y = 'parent_y' */
     set_lstr(a, &name, "Y");
@@ -402,9 +402,9 @@ static void test_expose_var(void)
     CHECK(lstr_eq_cstr(&out, "via_child"),
           "parent's Z has the child-written value");
 
-    Lfree(a, &name);
-    Lfree(a, &value);
-    Lfree(a, &out);
+    lstr_free(a, &name);
+    lstr_free(a, &value);
+    lstr_free(a, &out);
     vpool_destroy(child);
     vpool_destroy(parent);
 }
@@ -418,16 +418,16 @@ static void test_expose_stem(void)
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *parent;
     struct irx_vpool *child;
-    Lstr name, value, out;
+    lstr_t name, value, out;
 
     printf("\n--- Test: EXPOSE stem ---\n");
 
     parent = vpool_create(a, NULL);
     child = vpool_create(a, parent);
 
-    Lzeroinit(&name);
-    Lzeroinit(&value);
-    Lzeroinit(&out);
+    lstr_init(&name);
+    lstr_init(&value);
+    lstr_init(&out);
 
     /* Expose STEM. on child */
     set_lstr(a, &name, "STEM.");
@@ -453,9 +453,9 @@ static void test_expose_stem(void)
     CHECK(vpool_exists(parent, &name) == 0,
           "drop propagates to parent through stem EXPOSE");
 
-    Lfree(a, &name);
-    Lfree(a, &value);
-    Lfree(a, &out);
+    lstr_free(a, &name);
+    lstr_free(a, &value);
+    lstr_free(a, &out);
     vpool_destroy(child);
     vpool_destroy(parent);
 }
@@ -468,8 +468,8 @@ static void test_iteration(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool;
-    Lstr name, value;
-    Lstr out_name, out_value;
+    lstr_t name, value;
+    lstr_t out_name, out_value;
     int seen[10];
     int rc;
     int count;
@@ -478,10 +478,10 @@ static void test_iteration(void)
     printf("\n--- Test: vpool_next iteration ---\n");
 
     pool = vpool_create(a, NULL);
-    Lzeroinit(&name);
-    Lzeroinit(&value);
-    Lzeroinit(&out_name);
-    Lzeroinit(&out_value);
+    lstr_init(&name);
+    lstr_init(&value);
+    lstr_init(&out_name);
+    lstr_init(&out_value);
 
     for (i = 0; i < 10; i++)
     {
@@ -499,7 +499,7 @@ static void test_iteration(void)
     while ((rc = vpool_next(pool, &out_name, &out_value)) == VPOOL_OK)
     {
         /* out_name is "V<i>" -> index from "<i>" suffix */
-        int idx = atoi((const char *)out_name.pstr + 1);
+        int idx = atoi((const char *)out_name.data + 1);
         if (idx >= 0 && idx < 10 && !seen[idx])
         {
             seen[idx] = 1;
@@ -530,10 +530,10 @@ static void test_iteration(void)
           "empty pool -> NOT_FOUND");
     vpool_destroy(empty);
 
-    Lfree(a, &name);
-    Lfree(a, &value);
-    Lfree(a, &out_name);
-    Lfree(a, &out_value);
+    lstr_free(a, &name);
+    lstr_free(a, &value);
+    lstr_free(a, &out_name);
+    lstr_free(a, &out_value);
     vpool_destroy(pool);
 }
 
@@ -546,7 +546,7 @@ static void test_allocator_injection(void)
     struct track st;
     struct lstr_alloc tracking;
     struct irx_vpool *pool;
-    Lstr name, value, out;
+    lstr_t name, value, out;
     int i;
 
     printf("\n--- Test: allocator injection (no leaks) ---\n");
@@ -562,9 +562,9 @@ static void test_allocator_injection(void)
     CHECK(pool != NULL, "vpool_create with injected allocator");
     CHECK(st.bytes_live > 0, "allocator received alloc calls");
 
-    Lzeroinit(&name);
-    Lzeroinit(&value);
-    Lzeroinit(&out);
+    lstr_init(&name);
+    lstr_init(&value);
+    lstr_init(&out);
 
     for (i = 0; i < 50; i++)
     {
@@ -583,9 +583,9 @@ static void test_allocator_injection(void)
         vpool_drop(pool, &name);
     }
 
-    Lfree(&tracking, &name);
-    Lfree(&tracking, &value);
-    Lfree(&tracking, &out);
+    lstr_free(&tracking, &name);
+    lstr_free(&tracking, &value);
+    lstr_free(&tracking, &out);
     vpool_destroy(pool);
 
     CHECK(st.bytes_live == 0,
@@ -601,7 +601,7 @@ static void test_allocator_injection(void)
 /* Read NAME through `slot` and assert the value. Returns the rc so a
  * caller can distinguish NOT_FOUND from a value mismatch. */
 static int cached_get(struct irx_vpool *pool, const char *name,
-                      struct vpool_cache_slot *slot, Lstr *out)
+                      struct vpool_cache_slot *slot, lstr_t *out)
 {
     return vpool_get_cached(pool, name, (int)strlen(name), out, NULL, NULL,
                             slot);
@@ -612,14 +612,14 @@ static void test_varcache(void)
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
     struct vpool_cache_slot slot;
-    Lstr value;
-    Lstr out;
+    lstr_t value;
+    lstr_t out;
 
     printf("\n-- WP-PERF-VARCACHE: resolution cache --\n");
 
     memset(&slot, 0, sizeof(slot));
-    Lzeroinit(&value);
-    Lzeroinit(&out);
+    lstr_init(&value);
+    lstr_init(&out);
 
     set_lstr(a, &value, "one");
     vpool_set_buf(pool, "X", 1, &value, 0, 0);
@@ -690,10 +690,10 @@ static void test_varcache(void)
     struct irx_vpool *parent = vpool_create(a, NULL);
     struct irx_vpool *child = vpool_create(a, parent);
     struct vpool_cache_slot cslot;
-    Lstr nm_y;
+    lstr_t nm_y;
 
     memset(&cslot, 0, sizeof(cslot));
-    Lzeroinit(&nm_y);
+    lstr_init(&nm_y);
     set_lstr(a, &value, "parent_y");
     vpool_set_buf(parent, "Y", 1, &value, 0, 0);
     set_lstr(a, &value, "child_y");
@@ -746,9 +746,9 @@ static void test_varcache(void)
     CHECK(dslot.entry == NULL && dslot.pool == NULL,
           "varcache: compound lookup leaves the slot untouched");
 
-    Lfree(a, &nm_y);
-    Lfree(a, &value);
-    Lfree(a, &out);
+    lstr_free(a, &nm_y);
+    lstr_free(a, &value);
+    lstr_free(a, &out);
     vpool_destroy(child);
     vpool_destroy(parent);
     vpool_destroy(big);

@@ -21,8 +21,8 @@
 #include "irxpars.h"
 #include "irxtokn.h"
 #include "irxvpool.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -52,19 +52,19 @@ static int tests_failed = 0;
 /*  Helpers                                                           */
 /* ------------------------------------------------------------------ */
 
-static int lstr_eq_cstr(const Lstr *s, const char *cstr)
+static int lstr_eq_cstr(const lstr_t *s, const char *cstr)
 {
     size_t n = strlen(cstr);
     if (s->len != n)
     {
         return 0;
     }
-    return memcmp(s->pstr, cstr, n) == 0;
+    return memcmp(s->data, cstr, n) == 0;
 }
 
-static void set_lstr(struct lstr_alloc *a, PLstr s, const char *c)
+static void set_lstr(struct lstr_alloc *a, lstr_t *s, const char *c)
 {
-    Lscpy(a, s, c);
+    lstr_set_cstr(a, s, c);
 }
 
 static int run_source_env(struct lstr_alloc *a, struct irx_vpool *pool,
@@ -115,29 +115,29 @@ static int run_source(struct lstr_alloc *a, struct irx_vpool *pool,
 static int get_var_eq(struct lstr_alloc *a, struct irx_vpool *pool,
                       const char *name, const char *expected)
 {
-    Lstr key, val;
+    lstr_t key, val;
     int rc, eq;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
+    lstr_init(&key);
+    lstr_init(&val);
     set_lstr(a, &key, name);
 
     rc = vpool_get(pool, &key, &val);
     if (rc != VPOOL_OK)
     {
         printf("    vpool_get(%s) rc=%d\n", name, rc);
-        Lfree(a, &key);
-        Lfree(a, &val);
+        lstr_free(a, &key);
+        lstr_free(a, &val);
         return 0;
     }
     eq = lstr_eq_cstr(&val, expected);
     if (!eq)
     {
         printf("    %s = '%.*s' (expected '%s')\n",
-               name, (int)val.len, (const char *)val.pstr, expected);
+               name, (int)val.len, (const char *)val.data, expected);
     }
-    Lfree(a, &key);
-    Lfree(a, &val);
+    lstr_free(a, &key);
+    lstr_free(a, &val);
     return eq;
 }
 
@@ -150,17 +150,17 @@ static void test_cf1_do_counted_loop(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#1: DO i = 1 TO 5; x = x + i; END ---\n");
 
     /* Pre-set x = 0 */
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO i = 1 TO 5\n"
@@ -177,16 +177,16 @@ static void test_cf2_do_while(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#2: DO WHILE x < 10 ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO WHILE x < 10\n"
@@ -202,16 +202,16 @@ static void test_cf3_do_until(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#3: DO UNTIL x > 10 ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO UNTIL x > 10\n"
@@ -227,16 +227,16 @@ static void test_cf4_nested_do(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#4: Nested DO loops ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "N");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO i = 1 TO 3\n"
@@ -284,19 +284,19 @@ static void test_cf7_nested_if_else(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#7: IF a THEN IF b THEN c ELSE d (ELSE binds to inner) ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "A");
     set_lstr(a, &v, "1");
     vpool_set(pool, &k, &v);
     set_lstr(a, &k, "B");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "IF a THEN IF b THEN x = 'c'\n"
@@ -312,16 +312,16 @@ static void test_cf8_select_first_when(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#8: SELECT; WHEN n=1 THEN x='one'; WHEN n=2 THEN x='two'; END ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "N");
     set_lstr(a, &v, "1");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "SELECT\n"
@@ -339,16 +339,16 @@ static void test_cf9_select_second_when(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#9: SELECT n=2 matches second WHEN ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "N");
     set_lstr(a, &v, "2");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "SELECT\n"
@@ -366,16 +366,16 @@ static void test_cf10_select_otherwise(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#10: SELECT n=99 falls through to OTHERWISE ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "N");
     set_lstr(a, &v, "99");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "SELECT\n"
@@ -393,16 +393,16 @@ static void test_cf11_select_no_match(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#11: SELECT no match, no OTHERWISE -> SYNTAX error ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "N");
     set_lstr(a, &v, "99");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "SELECT\n"
@@ -523,16 +523,16 @@ static void test_cf18_iterate(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#18: ITERATE skips to next loop iteration ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     /* Sum only even numbers 1..6 -> 2+4+6 = 12 */
     CHECK(run_source(a, pool,
@@ -550,16 +550,16 @@ static void test_cf19_leave(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#19: LEAVE exits the loop early ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO i = 1 TO 100\n"
@@ -597,15 +597,15 @@ static void test_cf21_no_global_state(void)
     printf("\n--- CF#21: Two independent parsers, no shared state ---\n");
 
     /* Pre-initialize N=0 in each pool so n+i arithmetic works. */
-    Lstr k2, v2;
-    Lzeroinit(&k2);
-    Lzeroinit(&v2);
+    lstr_t k2, v2;
+    lstr_init(&k2);
+    lstr_init(&v2);
     set_lstr(a, &k2, "N");
     set_lstr(a, &v2, "0");
     vpool_set(pool_a, &k2, &v2);
     vpool_set(pool_b, &k2, &v2);
-    Lfree(a, &k2);
-    Lfree(a, &v2);
+    lstr_free(a, &k2);
+    lstr_free(a, &v2);
 
     CHECK(run_source(a, pool_a,
                      "DO i = 1 TO 3; n = n + i; END\n") == IRXPARS_OK,
@@ -625,16 +625,16 @@ static void test_cf22_do_forever(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#22: DO FOREVER with LEAVE ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO FOREVER\n"
@@ -651,16 +651,16 @@ static void test_cf23_do_count(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#23: DO 4 (four iterations) ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO 4\n"
@@ -676,16 +676,16 @@ static void test_cf24_if_no_else(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#24: IF without ELSE (false branch -> skip) ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "original");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "IF 0 THEN x = 'changed'\n") == IRXPARS_OK,
@@ -699,16 +699,16 @@ static void test_cf25_if_do_block(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#25: IF THEN DO ... END ELSE simple ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "C");
     set_lstr(a, &v, "1");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "IF c THEN\n"
@@ -728,16 +728,16 @@ static void test_cf26_do_ctrl_neg_step(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#26: DO i = 5 TO 1 BY -1 (negative step) ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO i = 5 TO 1 BY -1\n"
@@ -754,16 +754,16 @@ static void test_cf27_do_ctrl_step2(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#27: DO i = 1 TO 10 BY 2 (step > 1) ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO i = 1 TO 10 BY 2\n"
@@ -780,16 +780,16 @@ static void test_cf28_do_ctrl_step3(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- CF#28: DO i = 1 TO 10 BY 3 (step doesn't land on limit) ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool,
                      "DO i = 1 TO 10 BY 3\n"
@@ -982,17 +982,17 @@ static void test_cf35_cont_do_by(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     int rc;
     printf("\n--- CF#35 (AC4): DO i = 1 TO 10 with BY on next line ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "0");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     rc = run_source(a, pool,
                     "do i = 1 to 10,\n"

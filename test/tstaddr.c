@@ -29,8 +29,8 @@
 #include "irxtokn.h"
 #include "irxvpool.h"
 #include "irxwkblk.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -126,33 +126,33 @@ static int run_src(struct fixture *f, const char *src)
 
 static int var_eq(struct fixture *f, const char *name, const char *want)
 {
-    Lstr key;
-    Lstr val;
+    lstr_t key;
+    lstr_t val;
     int rc;
     int eq;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(f->alloc, &key, name);
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(f->alloc, &key, name);
 
     rc = vpool_get(f->pool, &key, &val);
     if (rc != VPOOL_OK)
     {
         printf("    %s: not found (expected '%s')\n", name, want);
-        Lfree(f->alloc, &key);
-        Lfree(f->alloc, &val);
+        lstr_free(f->alloc, &key);
+        lstr_free(f->alloc, &val);
         return 0;
     }
 
     size_t wl = strlen(want);
-    eq = (val.len == wl) && (memcmp(val.pstr, want, wl) == 0);
+    eq = (val.len == wl) && (memcmp(val.data, want, wl) == 0);
     if (!eq)
     {
         printf("    %s = '%.*s' (expected '%s')\n",
-               name, (int)val.len, (const char *)val.pstr, want);
+               name, (int)val.len, (const char *)val.data, want);
     }
-    Lfree(f->alloc, &key);
-    Lfree(f->alloc, &val);
+    lstr_free(f->alloc, &key);
+    lstr_free(f->alloc, &val);
     return eq;
 }
 

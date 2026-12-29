@@ -35,8 +35,8 @@
 #include "irxtokn.h"
 #include "irxvpool.h"
 #include "irxwkblk.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 /* ================================================================== */
 /*  Scratch / conversion helpers                                      */
@@ -44,7 +44,7 @@
 
 #define LTOA_BUF 32
 
-static int long_to_lstr(struct lstr_alloc *a, PLstr dst, long v)
+static int long_to_lstr(struct lstr_alloc *a, lstr_t *dst, long v)
 {
     char buf[LTOA_BUF];
     int n = sprintf(buf, "%ld", v);
@@ -52,14 +52,14 @@ static int long_to_lstr(struct lstr_alloc *a, PLstr dst, long v)
     {
         return LSTR_ERR_NOMEM;
     }
-    int rc = Lfx(a, dst, (size_t)n);
+    int rc = lstr_reserve(a, dst, (size_t)n);
     if (rc != LSTR_OK)
     {
         return rc;
     }
     if (n > 0)
     {
-        memcpy(dst->pstr, buf, (size_t)n);
+        memcpy(dst->data, buf, (size_t)n);
     }
     dst->len = (size_t)n;
     return LSTR_OK;
@@ -78,14 +78,14 @@ static int translate_lstr_rc(int rc)
     return IRXPARS_SYNTAX;
 }
 
-static int set_one(struct lstr_alloc *a, PLstr s, unsigned char c)
+static int set_one(struct lstr_alloc *a, lstr_t *s, unsigned char c)
 {
-    int rc = Lfx(a, s, 1);
+    int rc = lstr_reserve(a, s, 1);
     if (rc != LSTR_OK)
     {
         return rc;
     }
-    s->pstr[0] = c;
+    s->data[0] = c;
     s->len = 1;
     return LSTR_OK;
 }
@@ -94,16 +94,16 @@ static int set_one(struct lstr_alloc *a, PLstr s, unsigned char c)
 /*  String — Substring & position (WP-21a)                            */
 /* ================================================================== */
 
-static int bif_length(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_length(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     (void)argc;
     return translate_lstr_rc(
         long_to_lstr(p->alloc, result, (long)argv[0]->len));
 }
 
-static int bif_left(struct irx_parser *p, int argc, PLstr *argv,
-                    PLstr result)
+static int bif_left(struct irx_parser *p, int argc, lstr_t **argv,
+                    lstr_t *result)
 {
     long n = 0;
     char pad = ' ';
@@ -118,11 +118,11 @@ static int bif_left(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
     return translate_lstr_rc(
-        Lleft(p->alloc, result, argv[0], (size_t)n, pad));
+        lstr_left(p->alloc, result, argv[0], (size_t)n, pad));
 }
 
-static int bif_right(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result)
+static int bif_right(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result)
 {
     long n = 0;
     char pad = ' ';
@@ -137,11 +137,11 @@ static int bif_right(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
     return translate_lstr_rc(
-        Lright(p->alloc, result, argv[0], (size_t)n, pad));
+        lstr_right(p->alloc, result, argv[0], (size_t)n, pad));
 }
 
-static int bif_substr(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_substr(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     long start = 0;
     long len = 0;
@@ -170,11 +170,11 @@ static int bif_substr(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     return translate_lstr_rc(
-        Lsubstr(p->alloc, result, argv[0], (size_t)start, used_len, pad));
+        lstr_substr(p->alloc, result, argv[0], (size_t)start, used_len, pad));
 }
 
-static int bif_pos(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_pos(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     long start = 1;
     int rc = irx_bif_opt_whole(p, argc, argv, 2, "POS", 1, &start);
@@ -182,12 +182,12 @@ static int bif_pos(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    size_t pos = Lpos(argv[0], argv[1], (size_t)start);
+    size_t pos = lstr_pos(argv[0], argv[1], (size_t)start);
     return translate_lstr_rc(long_to_lstr(p->alloc, result, (long)pos));
 }
 
-static int bif_index(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result)
+static int bif_index(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result)
 {
     /* INDEX(haystack, needle [,start]) — haystack/needle reversed vs POS. */
     long start = 1;
@@ -196,12 +196,12 @@ static int bif_index(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    size_t pos = Lindex(argv[1], argv[0], (size_t)start);
+    size_t pos = lstr_index(argv[1], argv[0], (size_t)start);
     return translate_lstr_rc(long_to_lstr(p->alloc, result, (long)pos));
 }
 
-static int bif_lastpos(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result)
+static int bif_lastpos(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result)
 {
     long start = 0;
     int rc = irx_bif_opt_whole(p, argc, argv, 2, "LASTPOS", 0, &start);
@@ -209,7 +209,7 @@ static int bif_lastpos(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    size_t pos = Llastpos(argv[0], argv[1], (size_t)start);
+    size_t pos = lstr_lastpos(argv[0], argv[1], (size_t)start);
     return translate_lstr_rc(long_to_lstr(p->alloc, result, (long)pos));
 }
 
@@ -217,16 +217,16 @@ static int bif_lastpos(struct irx_parser *p, int argc, PLstr *argv,
 /*  String — Word operations (WP-21a)                                 */
 /* ================================================================== */
 
-static int bif_words(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result)
+static int bif_words(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result)
 {
     (void)argc;
-    size_t n = Lwords(argv[0]);
+    size_t n = lstr_words(argv[0]);
     return translate_lstr_rc(long_to_lstr(p->alloc, result, (long)n));
 }
 
-static int bif_word(struct irx_parser *p, int argc, PLstr *argv,
-                    PLstr result)
+static int bif_word(struct irx_parser *p, int argc, lstr_t **argv,
+                    lstr_t *result)
 {
     (void)argc;
     long n = 0;
@@ -235,11 +235,11 @@ static int bif_word(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    return translate_lstr_rc(Lword(p->alloc, result, argv[0], (size_t)n));
+    return translate_lstr_rc(lstr_word(p->alloc, result, argv[0], (size_t)n));
 }
 
-static int bif_wordindex(struct irx_parser *p, int argc, PLstr *argv,
-                         PLstr result)
+static int bif_wordindex(struct irx_parser *p, int argc, lstr_t **argv,
+                         lstr_t *result)
 {
     (void)argc;
     long n = 0;
@@ -248,12 +248,12 @@ static int bif_wordindex(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    size_t idx = Lwordindex(argv[0], (size_t)n);
+    size_t idx = lstr_wordindex(argv[0], (size_t)n);
     return translate_lstr_rc(long_to_lstr(p->alloc, result, (long)idx));
 }
 
-static int bif_wordlength(struct irx_parser *p, int argc, PLstr *argv,
-                          PLstr result)
+static int bif_wordlength(struct irx_parser *p, int argc, lstr_t **argv,
+                          lstr_t *result)
 {
     (void)argc;
     long n = 0;
@@ -262,12 +262,12 @@ static int bif_wordlength(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    size_t len = Lwordlength(argv[0], (size_t)n);
+    size_t len = lstr_wordlength(argv[0], (size_t)n);
     return translate_lstr_rc(long_to_lstr(p->alloc, result, (long)len));
 }
 
-static int bif_subword(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result)
+static int bif_subword(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result)
 {
     long n = 0;
     long count = 0;
@@ -289,11 +289,11 @@ static int bif_subword(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     return translate_lstr_rc(
-        Lsubword(p->alloc, result, argv[0], (size_t)n, used_count));
+        lstr_subword(p->alloc, result, argv[0], (size_t)n, used_count));
 }
 
-static int bif_wordpos(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result)
+static int bif_wordpos(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result)
 {
     long start = 1;
     int rc = irx_bif_opt_whole(p, argc, argv, 2, "WORDPOS", 1, &start);
@@ -301,7 +301,7 @@ static int bif_wordpos(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    size_t pos = Lwordpos(argv[0], argv[1], (size_t)start);
+    size_t pos = lstr_wordpos(argv[0], argv[1], (size_t)start);
     return translate_lstr_rc(long_to_lstr(p->alloc, result, (long)pos));
 }
 
@@ -309,8 +309,8 @@ static int bif_wordpos(struct irx_parser *p, int argc, PLstr *argv,
 /*  String — Padding, stripping, formatting (WP-21a)                  */
 /* ================================================================== */
 
-static int bif_center(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_center(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     long n = 0;
     char pad = ' ';
@@ -325,16 +325,16 @@ static int bif_center(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
     return translate_lstr_rc(
-        Lcenter(p->alloc, result, argv[0], (size_t)n, pad));
+        lstr_center(p->alloc, result, argv[0], (size_t)n, pad));
 }
 
-static int bif_strip(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result)
+static int bif_strip(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result)
 {
-    char opt = LSTRIP_BOTH;
+    char opt = LSTR_STRIP_BOTH;
     char sc = ' ';
     int rc = irx_bif_opt_option(p, argc, argv, 1, "STRIP",
-                                "BLT", LSTRIP_BOTH, &opt);
+                                "BLT", LSTR_STRIP_BOTH, &opt);
     if (rc != 0)
     {
         return rc;
@@ -345,11 +345,11 @@ static int bif_strip(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
     return translate_lstr_rc(
-        Lstrip(p->alloc, result, argv[0], opt, sc));
+        lstr_strip(p->alloc, result, argv[0], opt, sc));
 }
 
-static int bif_space(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result)
+static int bif_space(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result)
 {
     long n = 1;
     char pad = ' ';
@@ -364,11 +364,11 @@ static int bif_space(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
     return translate_lstr_rc(
-        Lspace(p->alloc, result, argv[0], (size_t)n, pad));
+        lstr_space(p->alloc, result, argv[0], (size_t)n, pad));
 }
 
-static int bif_copies(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_copies(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     (void)argc;
     long n = 0;
@@ -378,14 +378,14 @@ static int bif_copies(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
     return translate_lstr_rc(
-        Lcopies(p->alloc, result, argv[0], (size_t)n));
+        lstr_copies(p->alloc, result, argv[0], (size_t)n));
 }
 
-static int bif_reverse(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result)
+static int bif_reverse(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result)
 {
     (void)argc;
-    return translate_lstr_rc(Lreverse(p->alloc, result, argv[0]));
+    return translate_lstr_rc(lstr_reverse(p->alloc, result, argv[0]));
 }
 
 /* ------------------------------------------------------------------ */
@@ -397,8 +397,8 @@ static int bif_reverse(struct irx_parser *p, int argc, PLstr *argv,
 /*  get padded first.                                                 */
 /* ------------------------------------------------------------------ */
 
-static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result)
+static int bif_justify(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result)
 {
     long n = 0;
     char pad = ' ';
@@ -413,12 +413,12 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
 
-    Lstr spaced;
-    Lzeroinit(&spaced);
-    rc = Lspace(p->alloc, &spaced, argv[0], 1, pad);
+    lstr_t spaced;
+    lstr_init(&spaced);
+    rc = lstr_space(p->alloc, &spaced, argv[0], 1, pad);
     if (rc != LSTR_OK)
     {
-        Lfree(p->alloc, &spaced);
+        lstr_free(p->alloc, &spaced);
         return translate_lstr_rc(rc);
     }
 
@@ -427,32 +427,32 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
     /* Empty source or zero width → just pad-or-truncate to width. */
     if (spaced.len == 0 || width == 0)
     {
-        int rc2 = Lfx(p->alloc, result, width);
+        int rc2 = lstr_reserve(p->alloc, result, width);
         if (rc2 != LSTR_OK)
         {
-            Lfree(p->alloc, &spaced);
+            lstr_free(p->alloc, &spaced);
             return translate_lstr_rc(rc2);
         }
         if (width > 0)
         {
-            memset(result->pstr, (unsigned char)pad, width);
+            memset(result->data, (unsigned char)pad, width);
         }
         result->len = width;
-        Lfree(p->alloc, &spaced);
+        lstr_free(p->alloc, &spaced);
         return IRXPARS_OK;
     }
 
     if (width <= spaced.len)
     {
-        int rc2 = Lfx(p->alloc, result, width);
+        int rc2 = lstr_reserve(p->alloc, result, width);
         if (rc2 != LSTR_OK)
         {
-            Lfree(p->alloc, &spaced);
+            lstr_free(p->alloc, &spaced);
             return translate_lstr_rc(rc2);
         }
-        memcpy(result->pstr, spaced.pstr, width);
+        memcpy(result->data, spaced.data, width);
         result->len = width;
-        Lfree(p->alloc, &spaced);
+        lstr_free(p->alloc, &spaced);
         return IRXPARS_OK;
     }
 
@@ -461,7 +461,7 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
     size_t i;
     for (i = 0; i < spaced.len; i++)
     {
-        if ((char)spaced.pstr[i] == pad)
+        if ((char)spaced.data[i] == pad)
         {
             gaps++;
         }
@@ -469,20 +469,20 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
 
     size_t extra = width - spaced.len;
 
-    int rc2 = Lfx(p->alloc, result, width);
+    int rc2 = lstr_reserve(p->alloc, result, width);
     if (rc2 != LSTR_OK)
     {
-        Lfree(p->alloc, &spaced);
+        lstr_free(p->alloc, &spaced);
         return translate_lstr_rc(rc2);
     }
 
     if (gaps == 0)
     {
         /* Single word — pad on the right. */
-        memcpy(result->pstr, spaced.pstr, spaced.len);
-        memset(result->pstr + spaced.len, (unsigned char)pad, extra);
+        memcpy(result->data, spaced.data, spaced.len);
+        memset(result->data + spaced.len, (unsigned char)pad, extra);
         result->len = width;
-        Lfree(p->alloc, &spaced);
+        lstr_free(p->alloc, &spaced);
         return IRXPARS_OK;
     }
 
@@ -493,8 +493,8 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
     size_t dst_idx = 0;
     for (src_idx = 0; src_idx < spaced.len; src_idx++)
     {
-        unsigned char c = spaced.pstr[src_idx];
-        result->pstr[dst_idx++] = c;
+        unsigned char c = spaced.data[src_idx];
+        result->data[dst_idx++] = c;
         if ((char)c == pad)
         {
             size_t extra_here = base + (rem > 0 ? 1 : 0);
@@ -505,13 +505,13 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
             size_t k;
             for (k = 0; k < extra_here; k++)
             {
-                result->pstr[dst_idx++] = (unsigned char)pad;
+                result->data[dst_idx++] = (unsigned char)pad;
             }
         }
     }
 
     result->len = width;
-    Lfree(p->alloc, &spaced);
+    lstr_free(p->alloc, &spaced);
     return IRXPARS_OK;
 }
 
@@ -519,8 +519,8 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
 /*  String — Insert, delete, overlay (WP-21a)                         */
 /* ================================================================== */
 
-static int bif_insert(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_insert(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     long pos = 0;
     long len = 0;
@@ -548,55 +548,55 @@ static int bif_insert(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
 
-    /* Linsert may not accept LSTR_REST as length; fall back to ins->len. */
-    Lstr ins_trim;
-    Lzeroinit(&ins_trim);
-    const PLstr ins = argv[0];
+    /* lstr_insert may not accept LSTR_REST as length; fall back to ins->len. */
+    lstr_t ins_trim;
+    lstr_init(&ins_trim);
+    const lstr_t *ins = argv[0];
     size_t actual_len = (used_len == LSTR_REST) ? ins->len : used_len;
 
     /* If actual_len > ins->len, pad ins on the right with `pad`. */
     if (actual_len > ins->len)
     {
-        rc = Lfx(p->alloc, &ins_trim, actual_len);
+        rc = lstr_reserve(p->alloc, &ins_trim, actual_len);
         if (rc != LSTR_OK)
         {
-            Lfree(p->alloc, &ins_trim);
+            lstr_free(p->alloc, &ins_trim);
             return translate_lstr_rc(rc);
         }
-        memcpy(ins_trim.pstr, ins->pstr, ins->len);
-        memset(ins_trim.pstr + ins->len, (unsigned char)pad,
+        memcpy(ins_trim.data, ins->data, ins->len);
+        memset(ins_trim.data + ins->len, (unsigned char)pad,
                actual_len - ins->len);
         ins_trim.len = actual_len;
     }
     else if (actual_len < ins->len)
     {
-        rc = Lfx(p->alloc, &ins_trim, actual_len);
+        rc = lstr_reserve(p->alloc, &ins_trim, actual_len);
         if (rc != LSTR_OK)
         {
-            Lfree(p->alloc, &ins_trim);
+            lstr_free(p->alloc, &ins_trim);
             return translate_lstr_rc(rc);
         }
-        memcpy(ins_trim.pstr, ins->pstr, actual_len);
+        memcpy(ins_trim.data, ins->data, actual_len);
         ins_trim.len = actual_len;
     }
     else
     {
-        rc = Lstrcpy(p->alloc, &ins_trim, ins);
+        rc = lstr_copy(p->alloc, &ins_trim, ins);
         if (rc != LSTR_OK)
         {
-            Lfree(p->alloc, &ins_trim);
+            lstr_free(p->alloc, &ins_trim);
             return translate_lstr_rc(rc);
         }
     }
 
-    rc = Linsert(p->alloc, result, &ins_trim, argv[1],
-                 (size_t)pos, pad);
-    Lfree(p->alloc, &ins_trim);
+    rc = lstr_insert(p->alloc, result, &ins_trim, argv[1],
+                     (size_t)pos, pad);
+    lstr_free(p->alloc, &ins_trim);
     return translate_lstr_rc(rc);
 }
 
-static int bif_overlay(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result)
+static int bif_overlay(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result)
 {
     long pos = 1;
     long len = 0;
@@ -629,46 +629,46 @@ static int bif_overlay(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     /* Same trim/pad dance as INSERT. */
-    Lstr ins_trim;
-    Lzeroinit(&ins_trim);
-    const PLstr ins = argv[0];
+    lstr_t ins_trim;
+    lstr_init(&ins_trim);
+    const lstr_t *ins = argv[0];
     size_t actual_len = (used_len == LSTR_REST) ? ins->len : used_len;
 
     if (actual_len != ins->len)
     {
-        rc = Lfx(p->alloc, &ins_trim, actual_len);
+        rc = lstr_reserve(p->alloc, &ins_trim, actual_len);
         if (rc != LSTR_OK)
         {
-            Lfree(p->alloc, &ins_trim);
+            lstr_free(p->alloc, &ins_trim);
             return translate_lstr_rc(rc);
         }
         size_t copy = ins->len < actual_len ? ins->len : actual_len;
-        memcpy(ins_trim.pstr, ins->pstr, copy);
+        memcpy(ins_trim.data, ins->data, copy);
         if (copy < actual_len)
         {
-            memset(ins_trim.pstr + copy, (unsigned char)pad,
+            memset(ins_trim.data + copy, (unsigned char)pad,
                    actual_len - copy);
         }
         ins_trim.len = actual_len;
     }
     else
     {
-        rc = Lstrcpy(p->alloc, &ins_trim, ins);
+        rc = lstr_copy(p->alloc, &ins_trim, ins);
         if (rc != LSTR_OK)
         {
-            Lfree(p->alloc, &ins_trim);
+            lstr_free(p->alloc, &ins_trim);
             return translate_lstr_rc(rc);
         }
     }
 
-    rc = Loverlay(p->alloc, result, &ins_trim, argv[1],
-                  (size_t)pos, pad);
-    Lfree(p->alloc, &ins_trim);
+    rc = lstr_overlay(p->alloc, result, &ins_trim, argv[1],
+                      (size_t)pos, pad);
+    lstr_free(p->alloc, &ins_trim);
     return translate_lstr_rc(rc);
 }
 
-static int bif_delstr(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_delstr(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     long start = 0;
     long len = 0;
@@ -690,11 +690,11 @@ static int bif_delstr(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     return translate_lstr_rc(
-        Ldelstr(p->alloc, result, argv[0], (size_t)start, used_len));
+        lstr_delstr(p->alloc, result, argv[0], (size_t)start, used_len));
 }
 
-static int bif_delword(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result)
+static int bif_delword(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result)
 {
     long start = 0;
     long count = 0;
@@ -716,15 +716,15 @@ static int bif_delword(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     return translate_lstr_rc(
-        Ldelword(p->alloc, result, argv[0], (size_t)start, used_count));
+        lstr_delword(p->alloc, result, argv[0], (size_t)start, used_count));
 }
 
 /* ================================================================== */
 /*  String — Translation & verification (WP-21a)                      */
 /* ================================================================== */
 
-static int bif_translate(struct irx_parser *p, int argc, PLstr *argv,
-                         PLstr result)
+static int bif_translate(struct irx_parser *p, int argc, lstr_t **argv,
+                         lstr_t *result)
 {
     char pad = ' ';
     int rc = irx_bif_opt_char(p, argc, argv, 3, "TRANSLATE", ' ', &pad);
@@ -733,8 +733,8 @@ static int bif_translate(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
 
-    PLstr tableo = NULL;
-    PLstr tablei = NULL;
+    lstr_t *tableo = NULL;
+    lstr_t *tablei = NULL;
     if (argc >= 2 && argv[1] != NULL && argv[1]->len > 0)
     {
         tableo = argv[1];
@@ -745,14 +745,14 @@ static int bif_translate(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     return translate_lstr_rc(
-        Ltranslate(p->alloc, result, argv[0], tableo, tablei, pad));
+        lstr_translate(p->alloc, result, argv[0], tableo, tablei, pad));
 }
 
-static int bif_verify(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_verify(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     char opt = 'N';
-    int mode = LVERIFY_NOMATCH;
+    int mode = LSTR_VERIFY_NOMATCH;
     long start = 1;
     int rc = irx_bif_opt_option(p, argc, argv, 2, "VERIFY",
                                 "MN", 'N', &opt);
@@ -760,7 +760,7 @@ static int bif_verify(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    mode = (opt == 'M') ? LVERIFY_MATCH : LVERIFY_NOMATCH;
+    mode = (opt == 'M') ? LSTR_VERIFY_MATCH : LSTR_VERIFY_NOMATCH;
 
     rc = irx_bif_opt_whole(p, argc, argv, 3, "VERIFY", 1, &start);
     if (rc != 0)
@@ -768,12 +768,12 @@ static int bif_verify(struct irx_parser *p, int argc, PLstr *argv,
         return rc;
     }
 
-    size_t pos = Lverify(argv[0], argv[1], mode, (size_t)start);
+    size_t pos = lstr_verify(argv[0], argv[1], mode, (size_t)start);
     return translate_lstr_rc(long_to_lstr(p->alloc, result, (long)pos));
 }
 
-static int bif_compare(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result)
+static int bif_compare(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result)
 {
     char pad = ' ';
     int rc = irx_bif_opt_char(p, argc, argv, 2, "COMPARE", ' ', &pad);
@@ -781,12 +781,12 @@ static int bif_compare(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    size_t pos = Lcompare(argv[0], argv[1], pad);
+    size_t pos = lstr_compare(argv[0], argv[1], pad);
     return translate_lstr_rc(long_to_lstr(p->alloc, result, (long)pos));
 }
 
-static int bif_abbrev(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_abbrev(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     long min = 0;
     int rc = irx_bif_opt_whole(p, argc, argv, 2, "ABBREV", 0, &min);
@@ -794,7 +794,7 @@ static int bif_abbrev(struct irx_parser *p, int argc, PLstr *argv,
     {
         return rc;
     }
-    int ok = Labbrev(argv[0], argv[1], (size_t)min);
+    int ok = lstr_abbrev(argv[0], argv[1], (size_t)min);
     return translate_lstr_rc(set_one(p->alloc, result,
                                      ok ? (unsigned char)'1'
                                         : (unsigned char)'0'));
@@ -808,8 +808,8 @@ static int bif_abbrev(struct irx_parser *p, int argc, PLstr *argv,
 /*  through 0xFF/0x00 (i.e. XRANGE('FE'x,'01'x) yields 'FEFF0001'x).  */
 /* ------------------------------------------------------------------ */
 
-static int bif_xrange(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_xrange(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     unsigned char lo = 0x00;
     unsigned char hi = 0xFF;
@@ -825,7 +825,7 @@ static int bif_xrange(struct irx_parser *p, int argc, PLstr *argv,
                            ERR40_SINGLE_CHAR, desc);
             return IRXPARS_SYNTAX;
         }
-        lo = argv[0]->pstr[0];
+        lo = argv[0]->data[0];
     }
     if (argc >= 2 && argv[1] != NULL && argv[1]->len > 0)
     {
@@ -837,7 +837,7 @@ static int bif_xrange(struct irx_parser *p, int argc, PLstr *argv,
                            ERR40_SINGLE_CHAR, desc);
             return IRXPARS_SYNTAX;
         }
-        hi = argv[1]->pstr[0];
+        hi = argv[1]->data[0];
     }
 
     size_t n;
@@ -850,7 +850,7 @@ static int bif_xrange(struct irx_parser *p, int argc, PLstr *argv,
         n = (size_t)(0x100 - (int)lo + (int)hi + 1);
     }
 
-    int rc = Lfx(p->alloc, result, n);
+    int rc = lstr_reserve(p->alloc, result, n);
     if (rc != LSTR_OK)
     {
         return translate_lstr_rc(rc);
@@ -859,7 +859,7 @@ static int bif_xrange(struct irx_parser *p, int argc, PLstr *argv,
     unsigned int c = lo;
     for (i = 0; i < n; i++)
     {
-        result->pstr[i] = (unsigned char)(c & 0xFF);
+        result->data[i] = (unsigned char)(c & 0xFF);
         c++;
     }
     result->len = n;
@@ -875,10 +875,10 @@ static int bif_xrange(struct irx_parser *p, int argc, PLstr *argv,
 /*  word-by-word; leading/trailing whitespace is irrelevant.          */
 /* ------------------------------------------------------------------ */
 
-static size_t next_word_span(const PLstr s, size_t *cursor,
+static size_t next_word_span(const lstr_t *s, size_t *cursor,
                              size_t *word_start, size_t *word_len)
 {
-    while (*cursor < s->len && isspace(s->pstr[*cursor]))
+    while (*cursor < s->len && isspace(s->data[*cursor]))
     {
         (*cursor)++;
     }
@@ -887,7 +887,7 @@ static size_t next_word_span(const PLstr s, size_t *cursor,
         return 0;
     }
     *word_start = *cursor;
-    while (*cursor < s->len && !isspace(s->pstr[*cursor]))
+    while (*cursor < s->len && !isspace(s->data[*cursor]))
     {
         (*cursor)++;
     }
@@ -902,12 +902,12 @@ static size_t next_word_span(const PLstr s, size_t *cursor,
  * the argument is out of range, rather than silently getting 0. */
 #define FIND_MAX_WORDS 1024
 
-static int bif_find(struct irx_parser *p, int argc, PLstr *argv,
-                    PLstr result)
+static int bif_find(struct irx_parser *p, int argc, lstr_t **argv,
+                    lstr_t *result)
 {
     (void)argc;
-    const PLstr str = argv[0];
-    const PLstr phrase = argv[1];
+    const lstr_t *str = argv[0];
+    const lstr_t *phrase = argv[1];
 
     size_t ph_off[FIND_MAX_WORDS];
     size_t ph_len[FIND_MAX_WORDS];
@@ -953,7 +953,7 @@ static int bif_find(struct irx_parser *p, int argc, PLstr *argv,
         /* Compare against the phrase: first word must match at the
          * current position; remaining ph_count-1 words must follow. */
         if (s_len == ph_len[0] &&
-            memcmp(str->pstr + s_start, phrase->pstr + ph_off[0],
+            memcmp(str->data + s_start, phrase->data + ph_off[0],
                    s_len) == 0)
         {
             size_t look_cursor = s_cursor;
@@ -969,8 +969,8 @@ static int bif_find(struct irx_parser *p, int argc, PLstr *argv,
                     break;
                 }
                 if (w_len != ph_len[i] ||
-                    memcmp(str->pstr + w_start,
-                           phrase->pstr + ph_off[i], w_len) != 0)
+                    memcmp(str->data + w_start,
+                           phrase->data + ph_off[i], w_len) != 0)
                 {
                     all_match = 0;
                     break;
@@ -1028,14 +1028,14 @@ static void raise_nonnumeric(struct irx_parser *p, const char *bif_name)
 /* Return normalized argv[i] (sign preserved) in out. Non-numeric
  * operand → SYNTAX 41.1. Uses ADD with 0 to invoke the standard
  * number formatter without changing the value. */
-static int normalize_preserve(struct irx_parser *p, PLstr in, PLstr out,
+static int normalize_preserve(struct irx_parser *p, lstr_t *in, lstr_t *out,
                               const char *bif_name)
 {
     unsigned char zero_byte = (unsigned char)'0';
-    Lstr zero;
-    zero.pstr = &zero_byte;
+    lstr_t zero;
+    zero.data = &zero_byte;
     zero.len = 1;
-    zero.maxlen = 1;
+    zero.cap = 1;
 
     int rc = irx_arith_op(p->envblock, in, &zero, ARITH_ADD, out);
     if (rc == IRXPARS_SYNTAX)
@@ -1045,8 +1045,8 @@ static int normalize_preserve(struct irx_parser *p, PLstr in, PLstr out,
     return rc;
 }
 
-static int bif_max_min(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result, int want_max, const char *bif_name)
+static int bif_max_min(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result, int want_max, const char *bif_name)
 {
     /* The dispatcher enforces min_args=1 via g_bifstr_table so argc>=1
      * is an invariant here; no runtime guard needed. */
@@ -1094,7 +1094,7 @@ static int bif_max_min(struct irx_parser *p, int argc, PLstr *argv,
      * a hot path in typical REXX workloads, and the normalization pass
      * is what makes the result honour the active NUMERIC DIGITS / FORM
      * settings — irx_arith_compare writes only a -1/0/+1 verdict, never
-     * a formatted Lstr. If profiling ever flags this doubled work as a
+     * a formatted lstr_t. If profiling ever flags this doubled work as a
      * real bottleneck, add a public irx_arith_normalize() helper shaped
      * like irx_arith_trunc and call that here instead. No follow-up
      * issue was filed: without a measured trigger it would just age in
@@ -1102,20 +1102,20 @@ static int bif_max_min(struct irx_parser *p, int argc, PLstr *argv,
     return normalize_preserve(p, argv[winner], result, bif_name);
 }
 
-static int bif_max(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_max(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     return bif_max_min(p, argc, argv, result, 1, "MAX");
 }
 
-static int bif_min(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_min(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     return bif_max_min(p, argc, argv, result, 0, "MIN");
 }
 
-static int bif_abs(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_abs(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     (void)argc;
     int rc = irx_arith_op(p->envblock, argv[0], NULL, ARITH_ABS, result);
@@ -1126,15 +1126,15 @@ static int bif_abs(struct irx_parser *p, int argc, PLstr *argv,
     return rc;
 }
 
-static int bif_sign(struct irx_parser *p, int argc, PLstr *argv,
-                    PLstr result)
+static int bif_sign(struct irx_parser *p, int argc, lstr_t **argv,
+                    lstr_t *result)
 {
     (void)argc;
     unsigned char zero_byte = (unsigned char)'0';
-    Lstr zero;
-    zero.pstr = &zero_byte;
+    lstr_t zero;
+    zero.data = &zero_byte;
     zero.len = 1;
-    zero.maxlen = 1;
+    zero.cap = 1;
 
     int cmp = 0;
     int rc = irx_arith_compare(p->envblock, argv[0], &zero, &cmp);
@@ -1171,8 +1171,8 @@ static int bif_require_digits_range(struct irx_parser *p, long v,
     return IRXPARS_SYNTAX;
 }
 
-static int bif_trunc(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result)
+static int bif_trunc(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result)
 {
     long decimals = 0;
     int rc = irx_bif_opt_whole(p, argc, argv, 1, "TRUNC", 0, &decimals);
@@ -1195,8 +1195,8 @@ static int bif_trunc(struct irx_parser *p, int argc, PLstr *argv,
     return rc;
 }
 
-static int bif_format(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_format(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     long before = IRX_FORMAT_OMIT;
     long after = IRX_FORMAT_OMIT;
@@ -1300,8 +1300,8 @@ static unsigned long lcg_next_30(unsigned int *state)
     return ((unsigned long)hi << RANDOM_LCG_HI_BITS) | (unsigned long)lo;
 }
 
-static int bif_random(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_random(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     long min_val = RANDOM_DEFAULT_MIN;
     long max_val = RANDOM_DEFAULT_MAX;
@@ -1447,14 +1447,14 @@ static void raise_bad_binary(struct irx_parser *p, const char *bif_name)
 /*  Byte-based conversions (no IRXARITH involvement)                  */
 /* ------------------------------------------------------------------ */
 
-static int bif_c2x(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_c2x(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     (void)argc;
-    PLstr in = argv[0];
+    lstr_t *in = argv[0];
     size_t in_len = in->len;
     size_t out_len = in_len * 2;
-    int rc = Lfx(p->alloc, result, out_len);
+    int rc = lstr_reserve(p->alloc, result, out_len);
     if (rc != LSTR_OK)
     {
         return translate_lstr_rc(rc);
@@ -1462,24 +1462,24 @@ static int bif_c2x(struct irx_parser *p, int argc, PLstr *argv,
     size_t i;
     for (i = 0; i < in_len; i++)
     {
-        unsigned char b = in->pstr[i];
-        result->pstr[2 * i] = hex_char((b >> 4) & 0x0F);
-        result->pstr[2 * i + 1] = hex_char(b & 0x0F);
+        unsigned char b = in->data[i];
+        result->data[2 * i] = hex_char((b >> 4) & 0x0F);
+        result->data[2 * i + 1] = hex_char(b & 0x0F);
     }
     result->len = out_len;
     return IRXPARS_OK;
 }
 
-static int bif_x2c(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_x2c(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     (void)argc;
-    PLstr in = argv[0];
+    lstr_t *in = argv[0];
     size_t count = 0;
     size_t i;
     for (i = 0; i < in->len; i++)
     {
-        unsigned char c = in->pstr[i];
+        unsigned char c = in->data[i];
         if (is_blank(c))
         {
             continue;
@@ -1493,7 +1493,7 @@ static int bif_x2c(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     size_t out_len = (count + 1) / 2;
-    int rc = Lfx(p->alloc, result, out_len);
+    int rc = lstr_reserve(p->alloc, result, out_len);
     if (rc != LSTR_OK)
     {
         return translate_lstr_rc(rc);
@@ -1505,7 +1505,7 @@ static int bif_x2c(struct irx_parser *p, int argc, PLstr *argv,
     size_t out_idx = 0;
     for (i = 0; i < in->len; i++)
     {
-        unsigned char c = in->pstr[i];
+        unsigned char c = in->data[i];
         if (is_blank(c))
         {
             continue;
@@ -1514,7 +1514,7 @@ static int bif_x2c(struct irx_parser *p, int argc, PLstr *argv,
         nibble_count++;
         if (nibble_count == 2)
         {
-            result->pstr[out_idx++] = (unsigned char)cur;
+            result->data[out_idx++] = (unsigned char)cur;
             cur = 0;
             nibble_count = 0;
         }
@@ -1524,16 +1524,16 @@ static int bif_x2c(struct irx_parser *p, int argc, PLstr *argv,
 }
 
 /* B2X -- extension: not in SC28-1883-0 (docs/extensions.md). */
-static int bif_b2x(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_b2x(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     (void)argc;
-    PLstr in = argv[0];
+    lstr_t *in = argv[0];
     size_t count = 0;
     size_t i;
     for (i = 0; i < in->len; i++)
     {
-        unsigned char c = in->pstr[i];
+        unsigned char c = in->data[i];
         if (is_blank(c))
         {
             continue;
@@ -1547,7 +1547,7 @@ static int bif_b2x(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     size_t out_len = (count + 3) / 4;
-    int rc = Lfx(p->alloc, result, out_len);
+    int rc = lstr_reserve(p->alloc, result, out_len);
     if (rc != LSTR_OK)
     {
         return translate_lstr_rc(rc);
@@ -1559,7 +1559,7 @@ static int bif_b2x(struct irx_parser *p, int argc, PLstr *argv,
     size_t out_idx = 0;
     for (i = 0; i < in->len; i++)
     {
-        unsigned char c = in->pstr[i];
+        unsigned char c = in->data[i];
         if (is_blank(c))
         {
             continue;
@@ -1568,7 +1568,7 @@ static int bif_b2x(struct irx_parser *p, int argc, PLstr *argv,
         bit_count++;
         if (bit_count == 4)
         {
-            result->pstr[out_idx++] = hex_char(cur);
+            result->data[out_idx++] = hex_char(cur);
             cur = 0;
             bit_count = 0;
         }
@@ -1578,16 +1578,16 @@ static int bif_b2x(struct irx_parser *p, int argc, PLstr *argv,
 }
 
 /* X2B -- extension: not in SC28-1883-0 (docs/extensions.md). */
-static int bif_x2b(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_x2b(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     (void)argc;
-    PLstr in = argv[0];
+    lstr_t *in = argv[0];
     size_t count = 0;
     size_t i;
     for (i = 0; i < in->len; i++)
     {
-        unsigned char c = in->pstr[i];
+        unsigned char c = in->data[i];
         if (is_blank(c))
         {
             continue;
@@ -1601,7 +1601,7 @@ static int bif_x2b(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     size_t out_len = count * 4;
-    int rc = Lfx(p->alloc, result, out_len);
+    int rc = lstr_reserve(p->alloc, result, out_len);
     if (rc != LSTR_OK)
     {
         return translate_lstr_rc(rc);
@@ -1609,7 +1609,7 @@ static int bif_x2b(struct irx_parser *p, int argc, PLstr *argv,
     size_t out_idx = 0;
     for (i = 0; i < in->len; i++)
     {
-        unsigned char c = in->pstr[i];
+        unsigned char c = in->data[i];
         if (is_blank(c))
         {
             continue;
@@ -1618,7 +1618,7 @@ static int bif_x2b(struct irx_parser *p, int argc, PLstr *argv,
         int b;
         for (b = 3; b >= 0; b--)
         {
-            result->pstr[out_idx++] =
+            result->data[out_idx++] =
                 (unsigned char)((int)'0' + ((v >> b) & 1));
         }
     }
@@ -1737,7 +1737,7 @@ static int bcd_to_bytes_lsb(char *digits, int digits_len,
 /* cross-compile host).                                                  */
 static int compute_c2d(struct irx_parser *p,
                        const unsigned char *mag, size_t byte_len,
-                       int sign, PLstr result)
+                       int sign, lstr_t *result)
 {
     /* Strip leading zero bytes so the small-path check sees the true    */
     /* magnitude width. */
@@ -1767,7 +1767,7 @@ static int compute_c2d(struct irx_parser *p,
     /* BCD path. Scratch: digits upper bound is byte_len * 3 (each byte  */
     /* contributes ≤ 2.41 decimal digits; round up to 3 for slack).      */
     /* The (int) cast is safe in practice: byte_len is bounded by the    */
-    /* input Lstr length which is well under INT_MAX/3 on 24-bit MVS.    */
+    /* input lstr_t length which is well under INT_MAX/3 on 24-bit MVS.  */
     int digits_cap = (int)byte_len * 3 + 4;
     void *tmp = NULL;
     int arc = irxstor(RXSMGET, digits_cap, &tmp, p->envblock);
@@ -1834,10 +1834,10 @@ static void twos_complement_bytes(unsigned char *bytes, size_t byte_len,
     }
 }
 
-static int bif_c2d(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_c2d(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
-    PLstr in = argv[0];
+    lstr_t *in = argv[0];
     long n = 0;
     int n_given = 0;
 
@@ -1851,7 +1851,7 @@ static int bif_c2d(struct irx_parser *p, int argc, PLstr *argv,
         n_given = 1;
     }
 
-    const unsigned char *bytes = in->pstr;
+    const unsigned char *bytes = in->data;
     size_t byte_len = in->len;
     unsigned char *work = NULL;
 
@@ -1922,10 +1922,10 @@ static int bif_c2d(struct irx_parser *p, int argc, PLstr *argv,
     return rc;
 }
 
-static int bif_x2d(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_x2d(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
-    PLstr in = argv[0];
+    lstr_t *in = argv[0];
     long n_arg = 0;
     int n_given = 0;
 
@@ -1943,7 +1943,7 @@ static int bif_x2d(struct irx_parser *p, int argc, PLstr *argv,
     size_t i;
     for (i = 0; i < in->len; i++)
     {
-        unsigned char c = in->pstr[i];
+        unsigned char c = in->data[i];
         if (is_blank(c))
         {
             continue;
@@ -1985,7 +1985,7 @@ static int bif_x2d(struct irx_parser *p, int argc, PLstr *argv,
     for (j = in->len; j > 0 && taken < need;)
     {
         j--;
-        unsigned char c = in->pstr[j];
+        unsigned char c = in->data[j];
         if (is_blank(c))
         {
             continue;
@@ -2044,7 +2044,7 @@ static int bif_x2d(struct irx_parser *p, int argc, PLstr *argv,
 /* Expands the digit array by any positive exponent (trailing zeros).  */
 /* Sets condition and returns IRXPARS_SYNTAX on non-numeric or         */
 /* fractional inputs.                                                  */
-static int d2_parse_whole(struct irx_parser *p, PLstr in,
+static int d2_parse_whole(struct irx_parser *p, lstr_t *in,
                           const char *bif_name,
                           char *digits, int digits_cap,
                           int *digits_len_out, int *sign_out)
@@ -2102,7 +2102,7 @@ static int d2_parse_whole(struct irx_parser *p, PLstr in,
 /* Consolidating into one allocation with offset pointers would save   */
 /* ~2.5 KB on the MVS heap per invocation — deferred until a concrete  */
 /* hotpath motivates it.                                               */
-static int d2_core_write_bytes(struct irx_parser *p, PLstr in,
+static int d2_core_write_bytes(struct irx_parser *p, lstr_t *in,
                                const char *bif_name,
                                int length_given,
                                int out_bytes_len,
@@ -2239,8 +2239,8 @@ cleanup:
     return rc;
 }
 
-static int bif_d2c(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_d2c(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     long length = 0;
     int length_given = 0;
@@ -2258,7 +2258,7 @@ static int bif_d2c(struct irx_parser *p, int argc, PLstr *argv,
     /* length == 0 → empty result regardless of value. */
     if (length_given && length == 0)
     {
-        int lrc = Lfx(p->alloc, result, 0);
+        int lrc = lstr_reserve(p->alloc, result, 0);
         if (lrc == LSTR_OK)
         {
             result->len = 0;
@@ -2318,7 +2318,7 @@ static int bif_d2c(struct irx_parser *p, int argc, PLstr *argv,
         }
     }
 
-    int lrc = Lfx(p->alloc, result, (size_t)emit_len);
+    int lrc = lstr_reserve(p->alloc, result, (size_t)emit_len);
     if (lrc != LSTR_OK)
     {
         void *p1 = buf;
@@ -2327,7 +2327,7 @@ static int bif_d2c(struct irx_parser *p, int argc, PLstr *argv,
     }
     if (emit_len > 0)
     {
-        memcpy(result->pstr, buf + emit_start, (size_t)emit_len);
+        memcpy(result->data, buf + emit_start, (size_t)emit_len);
     }
     result->len = (size_t)emit_len;
 
@@ -2338,8 +2338,8 @@ static int bif_d2c(struct irx_parser *p, int argc, PLstr *argv,
     return IRXPARS_OK;
 }
 
-static int bif_d2x(struct irx_parser *p, int argc, PLstr *argv,
-                   PLstr result)
+static int bif_d2x(struct irx_parser *p, int argc, lstr_t **argv,
+                   lstr_t *result)
 {
     long length = 0;
     int length_given = 0;
@@ -2356,7 +2356,7 @@ static int bif_d2x(struct irx_parser *p, int argc, PLstr *argv,
 
     if (length_given && length == 0)
     {
-        int lrc = Lfx(p->alloc, result, 0);
+        int lrc = lstr_reserve(p->alloc, result, 0);
         if (lrc == LSTR_OK)
         {
             result->len = 0;
@@ -2453,12 +2453,12 @@ static int bif_d2x(struct irx_parser *p, int argc, PLstr *argv,
         }
     }
 
-    int lrc = Lfx(p->alloc, result, (size_t)emit_len);
+    int lrc = lstr_reserve(p->alloc, result, (size_t)emit_len);
     if (lrc == LSTR_OK)
     {
         if (emit_len > 0)
         {
-            memcpy(result->pstr, hex_buf + emit_start, (size_t)emit_len);
+            memcpy(result->data, hex_buf + emit_start, (size_t)emit_len);
         }
         result->len = (size_t)emit_len;
     }
@@ -2487,17 +2487,17 @@ static int bif_d2x(struct irx_parser *p, int argc, PLstr *argv,
 /* Copy a short literal result string into `result`. Thin wrapper so
  * the handlers below can return 'VAR'/'LIT'/'BAD' etc. in a single
  * expression and keep every error path on translate_lstr_rc(). */
-static int lit_to_lstr(struct lstr_alloc *a, PLstr dst, const char *s)
+static int lit_to_lstr(struct lstr_alloc *a, lstr_t *dst, const char *s)
 {
     size_t n = strlen(s);
-    int rc = Lfx(a, dst, n);
+    int rc = lstr_reserve(a, dst, n);
     if (rc != LSTR_OK)
     {
         return rc;
     }
     if (n > 0)
     {
-        memcpy(dst->pstr, s, n);
+        memcpy(dst->data, s, n);
     }
     dst->len = n;
     return LSTR_OK;
@@ -2512,10 +2512,10 @@ static struct irx_wkblk_int *wkbi_from_parser(struct irx_parser *p)
     return (struct irx_wkblk_int *)p->envblock->envblock_workblok_ext;
 }
 
-static int bif_datatype(struct irx_parser *p, int argc, PLstr *argv,
-                        PLstr result)
+static int bif_datatype(struct irx_parser *p, int argc, lstr_t **argv,
+                        lstr_t *result)
 {
-    PLstr str = argv[0];
+    lstr_t *str = argv[0];
     struct irx_wkblk_int *wk = wkbi_from_parser(p);
     int digits = (wk != NULL) ? wk->wkbi_digits : NUMERIC_DIGITS_DEFAULT;
 
@@ -2540,15 +2540,15 @@ static int bif_datatype(struct irx_parser *p, int argc, PLstr *argv,
 }
 
 /* Copy `src` into a working buffer with ctype-based uppercasing and
- * wrap it in an Lstr key suitable for vpool_get / vpool_set /
+ * wrap it in an lstr_t key suitable for vpool_get / vpool_set /
  * vpool_exists. The buffer is either the caller-supplied `stack_buf`
  * (when src->len fits) or a heap allocation via irxstor; *out_heap
  * reports which, so the matching upper_key_free releases correctly.
  * Returns IRXPARS_OK or IRXPARS_NOMEM. Shared by SYMBOL and VALUE,
  * both of which must match the parser's canonical upper-case form. */
-static int upper_copy_to_key(struct irx_parser *p, PLstr src,
+static int upper_copy_to_key(struct irx_parser *p, lstr_t *src,
                              unsigned char *stack_buf, size_t stack_len,
-                             Lstr *out_key, int *out_heap)
+                             lstr_t *out_key, int *out_heap)
 {
     unsigned char *dst;
     if (src->len <= stack_len)
@@ -2568,39 +2568,39 @@ static int upper_copy_to_key(struct irx_parser *p, PLstr src,
     }
     for (size_t i = 0; i < src->len; i++)
     {
-        unsigned char c = src->pstr[i];
+        unsigned char c = src->data[i];
         dst[i] = (unsigned char)(islower(c) ? toupper(c) : c);
     }
-    out_key->pstr = dst;
+    out_key->data = dst;
     out_key->len = src->len;
-    out_key->maxlen = src->len;
+    out_key->cap = src->len;
     return IRXPARS_OK;
 }
 
-static void upper_key_free(struct irx_parser *p, Lstr *key, int heap)
+static void upper_key_free(struct irx_parser *p, lstr_t *key, int heap)
 {
     if (heap)
     {
-        void *p1 = key->pstr;
+        void *p1 = key->data;
         irxstor(RXSMFRE, 0, &p1, p->envblock);
     }
 }
 
 #define UPPER_KEY_STACK_BUF 64
 
-static int bif_symbol(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_symbol(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     (void)argc;
-    PLstr name = argv[0];
+    lstr_t *name = argv[0];
 
-    if (name->len == 0 || !is_rexx_symbol(name->pstr, name->len))
+    if (name->len == 0 || !is_rexx_symbol(name->data, name->len))
     {
         return translate_lstr_rc(lit_to_lstr(p->alloc, result, "BAD"));
     }
 
     unsigned char buf[UPPER_KEY_STACK_BUF];
-    Lstr key;
+    lstr_t key;
     int heap = 0;
     int rc = upper_copy_to_key(p, name, buf, sizeof(buf), &key, &heap);
     if (rc != IRXPARS_OK)
@@ -2622,8 +2622,8 @@ static int bif_symbol(struct irx_parser *p, int argc, PLstr *argv,
 /* DIGITS / FUZZ / FORM read per-environment NUMERIC state from the
  * work block. When no work block is attached (bootstrap / some tests)
  * the documented defaults (9 / 0 / SCIENTIFIC) apply. */
-static int bif_digits(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_digits(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     (void)argc;
     (void)argv;
@@ -2633,8 +2633,8 @@ static int bif_digits(struct irx_parser *p, int argc, PLstr *argv,
     return translate_lstr_rc(long_to_lstr(p->alloc, result, v));
 }
 
-static int bif_fuzz(struct irx_parser *p, int argc, PLstr *argv,
-                    PLstr result)
+static int bif_fuzz(struct irx_parser *p, int argc, lstr_t **argv,
+                    lstr_t *result)
 {
     (void)argc;
     (void)argv;
@@ -2644,8 +2644,8 @@ static int bif_fuzz(struct irx_parser *p, int argc, PLstr *argv,
     return translate_lstr_rc(long_to_lstr(p->alloc, result, v));
 }
 
-static int bif_form(struct irx_parser *p, int argc, PLstr *argv,
-                    PLstr result)
+static int bif_form(struct irx_parser *p, int argc, lstr_t **argv,
+                    lstr_t *result)
 {
     (void)argc;
     (void)argv;
@@ -2666,8 +2666,8 @@ static int bif_form(struct irx_parser *p, int argc, PLstr *argv,
  * fall back to "MVSUSER" whenever the trim leaves an empty string —
  * this covers both non-TSO batch (PSCB walk sees no LWA) and any
  * future irxuid failure mode with a single, predictable sentinel. */
-static int bif_userid(struct irx_parser *p, int argc, PLstr *argv,
-                      PLstr result)
+static int bif_userid(struct irx_parser *p, int argc, lstr_t **argv,
+                      lstr_t *result)
 {
     (void)argc;
     (void)argv;
@@ -2687,12 +2687,12 @@ static int bif_userid(struct irx_parser *p, int argc, PLstr *argv,
         return translate_lstr_rc(lit_to_lstr(p->alloc, result, "MVSUSER"));
     }
 
-    int rc = Lfx(p->alloc, result, len);
+    int rc = lstr_reserve(p->alloc, result, len);
     if (rc != LSTR_OK)
     {
         return translate_lstr_rc(rc);
     }
-    memcpy(result->pstr, buf, len);
+    memcpy(result->data, buf, len);
     result->len = len;
     return IRXPARS_OK;
 }
@@ -2702,8 +2702,8 @@ static int bif_userid(struct irx_parser *p, int argc, PLstr *argv,
  * The stub is spec-legal — zero is a valid answer for an empty queue
  * — and the signature matches the real implementation, so call sites
  * don't need to change when the stub is replaced. */
-static int bif_externals(struct irx_parser *p, int argc, PLstr *argv,
-                         PLstr result)
+static int bif_externals(struct irx_parser *p, int argc, lstr_t **argv,
+                         lstr_t *result)
 {
     (void)argc;
     (void)argv;
@@ -2713,8 +2713,8 @@ static int bif_externals(struct irx_parser *p, int argc, PLstr *argv,
 /* LINESIZE() — terminal line width.
  * Stubbed to "80" pending WP-33 (MVS I/O Output Routing), which will
  * route through the terminal driver and can query the actual width. */
-static int bif_linesize(struct irx_parser *p, int argc, PLstr *argv,
-                        PLstr result)
+static int bif_linesize(struct irx_parser *p, int argc, lstr_t **argv,
+                        lstr_t *result)
 {
     (void)argc;
     (void)argv;
@@ -2738,10 +2738,10 @@ static int bif_linesize(struct irx_parser *p, int argc, PLstr *argv,
  *     in WP-21b. When `selector` is supplied and non-empty, raise
  *     SYNTAX 40.23. An empty `selector` is treated as absent (same
  *     convention REXX itself uses for trailing-empty arguments). */
-static int bif_value(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result)
+static int bif_value(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result)
 {
-    PLstr name = argv[0];
+    lstr_t *name = argv[0];
 
     /* Mode-3 rejection — selector argument is out of scope. */
     if (argc >= 3 && argv[2] != NULL && argv[2]->len > 0)
@@ -2752,7 +2752,7 @@ static int bif_value(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     unsigned char buf[UPPER_KEY_STACK_BUF];
-    Lstr key;
+    lstr_t key;
     int heap = 0;
     int rc = upper_copy_to_key(p, name, buf, sizeof(buf), &key, &heap);
     if (rc != IRXPARS_OK)
@@ -2762,12 +2762,12 @@ static int bif_value(struct irx_parser *p, int argc, PLstr *argv,
 
     /* Capture the previous value. VPOOL_NOT_FOUND is expected and
      * means the variable was unset — return the uppercased name. */
-    Lstr old;
-    Lzeroinit(&old);
+    lstr_t old;
+    lstr_init(&old);
     int vrc = vpool_get(p->vpool, &key, &old);
     if (vrc != VPOOL_OK && vrc != VPOOL_NOT_FOUND)
     {
-        Lfree(p->alloc, &old);
+        lstr_free(p->alloc, &old);
         upper_key_free(p, &key, heap);
         return (vrc == VPOOL_NOMEM) ? IRXPARS_NOMEM : IRXPARS_SYNTAX;
     }
@@ -2775,25 +2775,25 @@ static int bif_value(struct irx_parser *p, int argc, PLstr *argv,
     int lrc;
     if (vrc == VPOOL_OK)
     {
-        lrc = Lfx(p->alloc, result, old.len);
+        lrc = lstr_reserve(p->alloc, result, old.len);
         if (lrc == LSTR_OK && old.len > 0)
         {
-            memcpy(result->pstr, old.pstr, old.len);
+            memcpy(result->data, old.data, old.len);
         }
     }
     else
     {
-        lrc = Lfx(p->alloc, result, key.len);
+        lrc = lstr_reserve(p->alloc, result, key.len);
         if (lrc == LSTR_OK && key.len > 0)
         {
-            memcpy(result->pstr, key.pstr, key.len);
+            memcpy(result->data, key.data, key.len);
         }
     }
     if (lrc == LSTR_OK)
     {
         result->len = (vrc == VPOOL_OK) ? old.len : key.len;
     }
-    Lfree(p->alloc, &old);
+    lstr_free(p->alloc, &old);
 
     if (lrc != LSTR_OK)
     {
@@ -2903,8 +2903,8 @@ static int source_line_find(const unsigned char *src, size_t len,
  * before tokenisation and cleared on cleanup. Calls outside an
  * active exec_run see wkbi_source == NULL and behave as if the source
  * were empty (line count 0, any n out of range). */
-static int bif_sourceline(struct irx_parser *p, int argc, PLstr *argv,
-                          PLstr result)
+static int bif_sourceline(struct irx_parser *p, int argc, lstr_t **argv,
+                          lstr_t *result)
 {
     struct irx_wkblk_int *wk = wkbi_from_parser(p);
     const unsigned char *src =
@@ -2937,14 +2937,14 @@ static int bif_sourceline(struct irx_parser *p, int argc, PLstr *argv,
         return IRXPARS_SYNTAX;
     }
 
-    int lrc = Lfx(p->alloc, result, line_len);
+    int lrc = lstr_reserve(p->alloc, result, line_len);
     if (lrc != LSTR_OK)
     {
         return translate_lstr_rc(lrc);
     }
     if (line_len > 0)
     {
-        memcpy(result->pstr, src + line_start, line_len);
+        memcpy(result->data, src + line_start, line_len);
     }
     result->len = line_len;
     return IRXPARS_OK;
@@ -2955,8 +2955,8 @@ static int bif_sourceline(struct irx_parser *p, int argc, PLstr *argv,
  * argument and formats the lookup result. Out-of-range n raises
  * SYNTAX 40.23 (ERR40_OPTION_INVALID); in-range but undefined codes
  * return the empty string, matching TSO/E behaviour. */
-static int bif_errortext(struct irx_parser *p, int argc, PLstr *argv,
-                         PLstr result)
+static int bif_errortext(struct irx_parser *p, int argc, lstr_t **argv,
+                         lstr_t *result)
 {
     (void)argc;
     long code = 0;
@@ -3076,7 +3076,7 @@ static void irx_time_now(struct tm *tm_out, unsigned int *sec_out,
 /* Parse the first character of the optional subform argument at argv[idx].
  * Empty/absent/NULL -> default_sub. Validates against the `allowed` set.
  * On invalid input raises SYNTAX 40.23 and returns '\0'. */
-static char parse_subform(struct irx_parser *p, int argc, PLstr *argv,
+static char parse_subform(struct irx_parser *p, int argc, lstr_t **argv,
                           int idx, const char *bif_name,
                           const char *allowed, char default_sub)
 {
@@ -3084,7 +3084,7 @@ static char parse_subform(struct irx_parser *p, int argc, PLstr *argv,
     {
         return default_sub;
     }
-    char c = (char)toupper((unsigned char)argv[idx]->pstr[0]);
+    char c = (char)toupper((unsigned char)argv[idx]->data[0]);
     const char *a = allowed;
     while (*a)
     {
@@ -3105,8 +3105,8 @@ static char parse_subform(struct irx_parser *p, int argc, PLstr *argv,
  * trimmed of trailing spaces (e.g. "TSO", not "TSO     ").
  * The 8-byte space-padded setting is stored in wkbi_address, seeded at
  * env creation; write path follows in WP-CPS-05 (ADDRESS keyword). */
-static int bif_address(struct irx_parser *p, int argc, PLstr *argv,
-                       PLstr result)
+static int bif_address(struct irx_parser *p, int argc, lstr_t **argv,
+                       lstr_t *result)
 {
     struct irx_wkblk_int *wk = wkbi_from_parser(p);
     const char *addr = (wk != NULL) ? wk->wkbi_address : "MVS     ";
@@ -3118,12 +3118,12 @@ static int bif_address(struct irx_parser *p, int argc, PLstr *argv,
         len--;
     }
 
-    int lrc = Lfx(p->alloc, result, (size_t)len);
+    int lrc = lstr_reserve(p->alloc, result, (size_t)len);
     if (lrc != LSTR_OK)
     {
         return translate_lstr_rc(lrc);
     }
-    memcpy(result->pstr, addr, (size_t)len);
+    memcpy(result->data, addr, (size_t)len);
     result->len = len;
     (void)argc;
     (void)argv;
@@ -3131,7 +3131,7 @@ static int bif_address(struct irx_parser *p, int argc, PLstr *argv,
 }
 
 /* TIME([subform]) — SC28-1883-0 §4.43 */
-static int bif_time(struct irx_parser *p, int argc, PLstr *argv, PLstr result)
+static int bif_time(struct irx_parser *p, int argc, lstr_t **argv, lstr_t *result)
 {
     char sub = parse_subform(p, argc, argv, 0, "TIME",
                              "NERSMHLC", 'N');
@@ -3271,18 +3271,18 @@ static int bif_time(struct irx_parser *p, int argc, PLstr *argv, PLstr result)
     {
         return IRXPARS_SYNTAX;
     }
-    int lrc = Lfx(p->alloc, result, (size_t)n);
+    int lrc = lstr_reserve(p->alloc, result, (size_t)n);
     if (lrc != LSTR_OK)
     {
         return translate_lstr_rc(lrc);
     }
-    memcpy(result->pstr, buf, (size_t)n);
+    memcpy(result->data, buf, (size_t)n);
     result->len = (size_t)n;
     return IRXPARS_OK;
 }
 
 /* DATE([subform]) — SC28-1883-0 §4.7 */
-static int bif_date(struct irx_parser *p, int argc, PLstr *argv, PLstr result)
+static int bif_date(struct irx_parser *p, int argc, lstr_t **argv, lstr_t *result)
 {
     char sub = parse_subform(p, argc, argv, 0, "DATE",
                              "NSEUBDMWJ", 'N');
@@ -3386,12 +3386,12 @@ static int bif_date(struct irx_parser *p, int argc, PLstr *argv, PLstr result)
     {
         return IRXPARS_SYNTAX;
     }
-    int lrc = Lfx(p->alloc, result, (size_t)n);
+    int lrc = lstr_reserve(p->alloc, result, (size_t)n);
     if (lrc != LSTR_OK)
     {
         return translate_lstr_rc(lrc);
     }
-    memcpy(result->pstr, buf, (size_t)n);
+    memcpy(result->data, buf, (size_t)n);
     result->len = (size_t)n;
     return IRXPARS_OK;
 }
@@ -3406,10 +3406,10 @@ static int bif_date(struct irx_parser *p, int argc, PLstr *argv, PLstr result)
  * toggle is always written — plain "L" clears any prior toggle (no
  * sticky toggle; full replace semantics for Read-Modify-Write).
  * Returns 0 on success; -1 on error (SYNTAX 40.23 already raised). */
-int parse_trace_option(struct irx_parser *p, PLstr opt,
+int parse_trace_option(struct irx_parser *p, lstr_t *opt,
                        char *letter_out, int *toggle_out)
 {
-    const char *s = (const char *)opt->pstr;
+    const char *s = (const char *)opt->data;
     int n = (int)opt->len;
     int idx = 0;
     int toggle = 0;
@@ -3459,8 +3459,8 @@ int parse_trace_option(struct irx_parser *p, PLstr opt,
  *
  * The statement tracer is intentionally not activated in this WP.
  * Setting is read/written only — stub state for REXXCPS (WP-CPS-02). */
-static int bif_trace(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result)
+static int bif_trace(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result)
 {
     struct irx_wkblk_int *wk = wkbi_from_parser(p);
 
@@ -3500,12 +3500,12 @@ static int bif_trace(struct irx_parser *p, int argc, PLstr *argv,
     }
     buf[len++] = (char)old_letter;
 
-    int lrc = Lfx(p->alloc, result, (size_t)len);
+    int lrc = lstr_reserve(p->alloc, result, (size_t)len);
     if (lrc != LSTR_OK)
     {
         return translate_lstr_rc(lrc);
     }
-    memcpy(result->pstr, buf, (size_t)len);
+    memcpy(result->data, buf, (size_t)len);
     result->len = (size_t)len;
     return IRXPARS_OK;
 }

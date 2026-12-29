@@ -29,8 +29,8 @@
 #include "irxtokn.h"
 #include "irxvpool.h"
 #include "irxwkblk.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -72,21 +72,21 @@ static int g_captured_len = 0;
 static int g_mock_called = 0;
 static int g_mock_function = -1;
 
-static int mock_io(int function, PLstr data, struct envblock *envblock)
+static int mock_io(int function, lstr_t *data, struct envblock *envblock)
 {
     (void)envblock;
     g_mock_called++;
     g_mock_function = function;
     g_captured_len = 0;
     g_captured[0] = '\0';
-    if (data != NULL && data->pstr != NULL && data->len > 0)
+    if (data != NULL && data->data != NULL && data->len > 0)
     {
         int n = (int)data->len;
         if (n > (int)sizeof(g_captured) - 1)
         {
             n = (int)sizeof(g_captured) - 1;
         }
-        memcpy(g_captured, data->pstr, (size_t)n);
+        memcpy(g_captured, data->data, (size_t)n);
         g_captured_len = n;
         g_captured[n] = '\0';
     }
@@ -281,12 +281,12 @@ static void test_sa5_say_multiple(void)
 static void test_sa6_irxinout_direct(void)
 {
     /* Test the default irxinout function directly (no envblock needed) */
-    Lstr s;
+    lstr_t s;
     printf("\n--- SA#6: irxinout RXFWRITE direct call ---\n");
 
-    Lzeroinit(&s);
-    /* Use a stack buffer — point pstr at a string literal */
-    s.pstr = (unsigned char *)"test";
+    lstr_init(&s);
+    /* Use a stack buffer — point data at a string literal */
+    s.data = (unsigned char *)"test";
     s.len = 4;
 
     /* Just verify it returns 0 and does not crash */
@@ -350,10 +350,10 @@ static void test_sa8_irxinout_tso(void)
 {
     printf("\n-- SA8: irxinout_tso (TSO variant) --\n");
 
-    /* Same idiom as SA6: no allocation, pstr points at a literal. */
-    Lstr s;
-    Lzeroinit(&s);
-    s.pstr = (unsigned char *)"hello tso";
+    /* Same idiom as SA6: no allocation, data points at a literal. */
+    lstr_t s;
+    lstr_init(&s);
+    s.data = (unsigned char *)"hello tso";
     s.len = 9;
 
     _simulated_putl_calls = 0;
@@ -374,9 +374,9 @@ static void test_sa8_irxinout_tso(void)
     /* The empty-SAY contract: SA3 pins that the I/O routine is called
      * with len 0, and a line must still appear. irxinout_tso sends a
      * single blank rather than a zero-length data line. */
-    Lstr empty;
-    Lzeroinit(&empty);
-    empty.pstr = (unsigned char *)"";
+    lstr_t empty;
+    lstr_init(&empty);
+    empty.data = (unsigned char *)"";
     empty.len = 0;
 
     _simulated_putl_calls = 0;
@@ -404,9 +404,9 @@ static void test_sa8_irxinout_tso(void)
     static unsigned char big_buf[1000];
     memset(big_buf, 'x', sizeof(big_buf));
     big_buf[sizeof(big_buf) - 1] = 'z';
-    Lstr big;
-    Lzeroinit(&big);
-    big.pstr = big_buf;
+    lstr_t big;
+    lstr_init(&big);
+    big.data = big_buf;
     big.len = (size_t)sizeof(big_buf);
 
     int pieces = ((int)sizeof(big_buf) + TSO_LINE_MAX - 1) / TSO_LINE_MAX;

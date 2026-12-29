@@ -37,7 +37,7 @@
 #include "irxexec.h"
 #include "irxfunc.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -69,17 +69,17 @@ static int tests_failed = 0;
 static char g_captured[512];
 static int g_captured_len = 0;
 
-static int capture_io(int function, PLstr data, struct envblock *envblock)
+static int capture_io(int function, lstr_t *data, struct envblock *envblock)
 {
     (void)envblock;
-    if (function == RXFWRITE && data != NULL && Lpstr(data) != NULL)
+    if (function == RXFWRITE && data != NULL && lstr_data(data) != NULL)
     {
-        int n = (int)Llen(data);
+        int n = (int)lstr_len(data);
         if (n > (int)sizeof(g_captured) - 1)
         {
             n = (int)sizeof(g_captured) - 1;
         }
-        memcpy(g_captured, Lpstr(data), (size_t)n);
+        memcpy(g_captured, lstr_data(data), (size_t)n);
         g_captured_len = n;
         g_captured[n] = '\0';
     }

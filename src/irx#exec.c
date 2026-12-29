@@ -655,17 +655,17 @@ int irx_exec_run(const char *source, int source_len,
     /* 5b. Top-level argument setup (WP-17) -------------------------- */
     if (args != NULL && args_len > 0)
     {
-        Lstr *la;
+        lstr_t *la;
         int *le;
-        la = (Lstr *)alloc->alloc(
-            (size_t)IRX_MAX_ARGS * sizeof(Lstr), alloc->ctx);
+        la = (lstr_t *)alloc->alloc(
+            (size_t)IRX_MAX_ARGS * sizeof(lstr_t), alloc->ctx);
         le = (int *)alloc->alloc(
             (size_t)IRX_MAX_ARGS * sizeof(int), alloc->ctx);
         if (la == NULL || le == NULL)
         {
             if (la != NULL)
             {
-                alloc->dealloc(la, (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+                alloc->dealloc(la, (size_t)IRX_MAX_ARGS * sizeof(lstr_t),
                                alloc->ctx);
             }
             if (le != NULL)
@@ -676,18 +676,18 @@ int irx_exec_run(const char *source, int source_len,
             rc = 20;
             goto cleanup;
         }
-        memset(la, 0, (size_t)IRX_MAX_ARGS * sizeof(Lstr));
+        memset(la, 0, (size_t)IRX_MAX_ARGS * sizeof(lstr_t));
         memset(le, 0, (size_t)IRX_MAX_ARGS * sizeof(int));
-        if (Lfx(alloc, &la[0], (size_t)args_len) != LSTR_OK)
+        if (lstr_reserve(alloc, &la[0], (size_t)args_len) != LSTR_OK)
         {
-            alloc->dealloc(la, (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+            alloc->dealloc(la, (size_t)IRX_MAX_ARGS * sizeof(lstr_t),
                            alloc->ctx);
             alloc->dealloc(le, (size_t)IRX_MAX_ARGS * sizeof(int),
                            alloc->ctx);
             rc = 20;
             goto cleanup;
         }
-        memcpy(la[0].pstr, args, (size_t)args_len);
+        memcpy(la[0].data, args, (size_t)args_len);
         la[0].len = (size_t)args_len;
         le[0] = 1;
         parser.call_args = la;

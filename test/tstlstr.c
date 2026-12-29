@@ -25,8 +25,8 @@
 #include "irxfunc.h"
 #include "irxlstr.h"
 #include "irxwkblk.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -53,16 +53,16 @@ static int tests_failed = 0;
     } while (0)
 
 /* ------------------------------------------------------------------ */
-/*  Helpers: build an Lstr from a C string without depending on the   */
+/*  Helpers: build an lstr_t from a C string without depending on the */
 /*  lstring370 library being linked in.                               */
 /* ------------------------------------------------------------------ */
 
-static Lstr make_lstr(const char *cstr)
+static lstr_t make_lstr(const char *cstr)
 {
-    Lstr s;
-    s.pstr = (unsigned char *)(unsigned long)cstr;
+    lstr_t s;
+    s.data = (unsigned char *)(unsigned long)cstr;
     s.len = strlen(cstr);
-    s.maxlen = s.len;
+    s.cap = s.len;
     return s;
 }
 
@@ -72,7 +72,7 @@ static Lstr make_lstr(const char *cstr)
 
 static void test_lisnum_integers(void)
 {
-    Lstr s;
+    lstr_t s;
     printf("\n--- Test: _Lisnum integers ---\n");
 
     s = make_lstr("42");
@@ -88,7 +88,7 @@ static void test_lisnum_integers(void)
 
 static void test_lisnum_reals(void)
 {
-    Lstr s;
+    lstr_t s;
     printf("\n--- Test: _Lisnum reals ---\n");
 
     s = make_lstr("3.14");
@@ -109,7 +109,7 @@ static void test_lisnum_reals(void)
 
 static void test_lisnum_rejects(void)
 {
-    Lstr s;
+    lstr_t s;
     printf("\n--- Test: _Lisnum rejects ---\n");
 
     s = make_lstr("");
@@ -140,7 +140,7 @@ static void test_lisnum_rejects(void)
 
 static void test_datatype_numeric(void)
 {
-    Lstr s;
+    lstr_t s;
     printf("\n--- Test: irx_datatype N / no-option ---\n");
 
     s = make_lstr("42");
@@ -156,7 +156,7 @@ static void test_datatype_numeric(void)
 
 static void test_datatype_classifiers(void)
 {
-    Lstr s;
+    lstr_t s;
     printf("\n--- Test: irx_datatype classifiers ---\n");
 
     s = make_lstr("abc123");

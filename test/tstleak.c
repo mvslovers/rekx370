@@ -174,7 +174,7 @@ static int quiet_io(int function, void *data, struct envblock *env)
     (void)env;
     if ((function == RXFREAD || function == RXFREADP) && data != NULL)
     {
-        ((size_t *)data)[1] = 0; /* Lstr length */
+        ((size_t *)data)[1] = 0; /* lstr_t length */
     }
     return 0;
 }

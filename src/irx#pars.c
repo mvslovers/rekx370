@@ -30,24 +30,24 @@
 #include "irxtokn.h"
 #include "irxvpool.h"
 #include "irxwkblk.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 /* ------------------------------------------------------------------ */
-/*  Lstr scratch helpers                                              */
+/*  lstr_t scratch helpers                                            */
 /* ------------------------------------------------------------------ */
 
-static int lstr_set_bytes(struct lstr_alloc *a, PLstr s,
+static int lstr_set_bytes(struct lstr_alloc *a, lstr_t *s,
                           const char *buf, size_t len)
 {
-    int rc = Lfx(a, s, len);
+    int rc = lstr_reserve(a, s, len);
     if (rc != LSTR_OK)
     {
         return rc;
     }
     if (len > 0)
     {
-        memcpy(s->pstr, buf, len);
+        memcpy(s->data, buf, len);
     }
     s->len = len;
     return LSTR_OK;
@@ -179,7 +179,7 @@ static int toks_adjacent(const struct irx_token *a,
  * source) and fall back to double quotes. The parser only calls this
  * helper for plain TOK_STRING tokens; hex and bin strings never
  * carry TOKF_QUOTE_DBL. */
-static void dedouble_string(PLstr s)
+static void dedouble_string(lstr_t *s)
 {
     unsigned char pair = '\'';
     size_t i;
@@ -189,11 +189,11 @@ static void dedouble_string(PLstr s)
 
     for (i = 0; i + 1 < s->len; i++)
     {
-        if (s->pstr[i] == '\'' && s->pstr[i + 1] == '\'')
+        if (s->data[i] == '\'' && s->data[i + 1] == '\'')
         {
             saw_single = 1;
         }
-        if (s->pstr[i] == '"' && s->pstr[i + 1] == '"')
+        if (s->data[i] == '"' && s->data[i + 1] == '"')
         {
             saw_double = 1;
         }
@@ -205,15 +205,15 @@ static void dedouble_string(PLstr s)
 
     for (i = 0; i < s->len;)
     {
-        if (i + 1 < s->len && s->pstr[i] == pair &&
-            s->pstr[i + 1] == pair)
+        if (i + 1 < s->len && s->data[i] == pair &&
+            s->data[i + 1] == pair)
         {
-            s->pstr[out++] = pair;
+            s->data[out++] = pair;
             i += 2;
         }
         else
         {
-            s->pstr[out++] = s->pstr[i++];
+            s->data[out++] = s->data[i++];
         }
     }
     s->len = out;
@@ -237,7 +237,7 @@ static void upper_bytes(unsigned char *p, size_t n)
 }
 
 /* Copy token text into dst as upper-case. */
-static int set_upper_from_tok(struct lstr_alloc *a, PLstr dst,
+static int set_upper_from_tok(struct lstr_alloc *a, lstr_t *dst,
                               const struct irx_token *t)
 {
     /* tok_upper is pre-computed at tokenize time (WP-PERF-03 C); use it
@@ -251,7 +251,7 @@ static int set_upper_from_tok(struct lstr_alloc *a, PLstr dst,
     {
         return rc;
     }
-    upper_bytes(dst->pstr, dst->len);
+    upper_bytes(dst->data, dst->len);
     return LSTR_OK;
 }
 
@@ -259,7 +259,7 @@ static int set_upper_from_tok(struct lstr_alloc *a, PLstr dst,
 /*  Numeric coercion (Phase 2 uses C long)                            */
 /* ------------------------------------------------------------------ */
 
-static int long_to_lstr(struct lstr_alloc *a, PLstr dst, long v)
+static int long_to_lstr(struct lstr_alloc *a, lstr_t *dst, long v)
 {
     char buf[32];
     int n = sprintf(buf, "%ld", v);
@@ -283,13 +283,13 @@ static int long_to_lstr(struct lstr_alloc *a, PLstr dst, long v)
 /*  before pool access), never to VALUES in a comparison.             */
 /* ------------------------------------------------------------------ */
 
-static int compare_strict(PLstr a, PLstr b)
+static int compare_strict(lstr_t *a, lstr_t *b)
 {
     size_t n = a->len < b->len ? a->len : b->len;
     int cmp;
     if (n > 0)
     {
-        cmp = memcmp(a->pstr, b->pstr, n);
+        cmp = memcmp(a->data, b->data, n);
         if (cmp != 0)
         {
             return cmp < 0 ? -1 : 1;
@@ -306,7 +306,7 @@ static int compare_strict(PLstr a, PLstr b)
     return 0;
 }
 
-static int compare_normal(struct envblock *env, PLstr a, PLstr b)
+static int compare_normal(struct envblock *env, lstr_t *a, lstr_t *b)
 {
     size_t la_len, lb_len, max_len, i;
     unsigned char ca, cb;
@@ -328,12 +328,12 @@ static int compare_normal(struct envblock *env, PLstr a, PLstr b)
      * dropped first; any remaining length difference is then
      * padded with spaces on the right. */
     la_len = a->len;
-    while (la_len > 0 && a->pstr[la_len - 1] == ' ')
+    while (la_len > 0 && a->data[la_len - 1] == ' ')
     {
         la_len--;
     }
     lb_len = b->len;
-    while (lb_len > 0 && b->pstr[lb_len - 1] == ' ')
+    while (lb_len > 0 && b->data[lb_len - 1] == ' ')
     {
         lb_len--;
     }
@@ -341,8 +341,8 @@ static int compare_normal(struct envblock *env, PLstr a, PLstr b)
     max_len = la_len > lb_len ? la_len : lb_len;
     for (i = 0; i < max_len; i++)
     {
-        ca = (unsigned char)(i < la_len ? a->pstr[i] : ' ');
-        cb = (unsigned char)(i < lb_len ? b->pstr[i] : ' ');
+        ca = (unsigned char)(i < la_len ? a->data[i] : ' ');
+        cb = (unsigned char)(i < lb_len ? b->data[i] : ' ');
         if (ca < cb)
         {
             return -1;
@@ -362,8 +362,8 @@ static int compare_normal(struct envblock *env, PLstr a, PLstr b)
 /*  directly; other BIFs (LENGTH, SUBSTR, ...) live in irx#bifs.c.    */
 /* ------------------------------------------------------------------ */
 
-int irx_pars_bif_arg(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result)
+int irx_pars_bif_arg(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result)
 {
     int n;
     char nbuf[16];
@@ -385,7 +385,7 @@ int irx_pars_bif_arg(struct irx_parser *p, int argc, PLstr *argv,
     nlen = (argv[0]->len < (int)sizeof(nbuf) - 1)
                ? (int)argv[0]->len
                : (int)(sizeof(nbuf) - 1);
-    memcpy(nbuf, argv[0]->pstr, (size_t)nlen);
+    memcpy(nbuf, argv[0]->data, (size_t)nlen);
     nbuf[nlen] = '\0';
     n = atoi(nbuf);
     if (n < 1)
@@ -400,7 +400,7 @@ int irx_pars_bif_arg(struct irx_parser *p, int argc, PLstr *argv,
             p->call_arg_exists[n - 1] &&
             p->call_args != NULL)
         {
-            int rc = Lstrcpy(p->alloc, result, &p->call_args[n - 1]);
+            int rc = lstr_copy(p->alloc, result, &p->call_args[n - 1]);
             return (rc == LSTR_OK) ? IRXPARS_OK : fail(p, IRXPARS_NOMEM);
         }
         return (lstr_set_bytes(p->alloc, result, "", 0) == LSTR_OK)
@@ -415,7 +415,7 @@ int irx_pars_bif_arg(struct irx_parser *p, int argc, PLstr *argv,
     }
     int flag;
     int exists;
-    unsigned char opt = argv[1]->pstr[0];
+    unsigned char opt = argv[1]->data[0];
     char answer;
 
     if (islower(opt))
@@ -456,17 +456,17 @@ int irx_pars_bif_arg(struct irx_parser *p, int argc, PLstr *argv,
 
 static int kw_say(struct irx_parser *p)
 {
-    Lstr result;
+    lstr_t result;
     struct irxexte *exte;
-    int (*io_fn)(int, PLstr, struct envblock *);
+    int (*io_fn)(int, lstr_t *, struct envblock *);
     int rc;
 
-    Lzeroinit(&result);
+    lstr_init(&result);
 
     if (tok_ends_clause(cur_tok(p)))
     {
         /* SAY with no expression -> output an empty line */
-        rc = Lfx(p->alloc, &result, 0);
+        rc = lstr_reserve(p->alloc, &result, 0);
         if (rc != LSTR_OK)
         {
             return fail(p, IRXPARS_NOMEM);
@@ -478,7 +478,7 @@ static int kw_say(struct irx_parser *p)
         rc = irx_pars_eval_expr(p, &result);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &result);
+            lstr_free(p->alloc, &result);
             return rc;
         }
     }
@@ -488,12 +488,12 @@ static int kw_say(struct irx_parser *p)
         exte = (struct irxexte *)p->envblock->envblock_irxexte;
         if (exte != NULL && exte->io_routine != NULL)
         {
-            io_fn = (int (*)(int, PLstr, struct envblock *))exte->io_routine;
+            io_fn = (int (*)(int, lstr_t *, struct envblock *))exte->io_routine;
             io_fn(RXFWRITE, &result, p->envblock);
         }
     }
 
-    Lfree(p->alloc, &result);
+    lstr_free(p->alloc, &result);
     return IRXPARS_OK;
 }
 
@@ -501,8 +501,8 @@ static int kw_say(struct irx_parser *p)
 /*  WP-15 forward declarations (parse_* defined later in file)        */
 /* ------------------------------------------------------------------ */
 
-static int parse_add(struct irx_parser *p, PLstr out);
-static int parse_or(struct irx_parser *p, PLstr out);
+static int parse_add(struct irx_parser *p, lstr_t *out);
+static int parse_or(struct irx_parser *p, lstr_t *out);
 
 /* ------------------------------------------------------------------ */
 /*  WP-15 helper: case-insensitive symbol comparison                  */
@@ -771,11 +771,11 @@ static int set_var_str(struct irx_parser *p,
                        const char *name, int name_len,
                        const char *val, int val_len)
 {
-    Lstr k, v;
+    lstr_t k, v;
     int rc;
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
 
     rc = lstr_set_bytes(p->alloc, &k, name, (size_t)name_len);
     if (rc != LSTR_OK)
@@ -786,13 +786,13 @@ static int set_var_str(struct irx_parser *p,
     rc = lstr_set_bytes(p->alloc, &v, val, (size_t)val_len);
     if (rc != LSTR_OK)
     {
-        Lfree(p->alloc, &k);
+        lstr_free(p->alloc, &k);
         return fail(p, IRXPARS_NOMEM);
     }
 
     rc = vpool_set(p->vpool, &k, &v);
-    Lfree(p->alloc, &k);
-    Lfree(p->alloc, &v);
+    lstr_free(p->alloc, &k);
+    lstr_free(p->alloc, &v);
     return (rc == VPOOL_OK) ? IRXPARS_OK : fail(p, IRXPARS_NOMEM);
 }
 
@@ -800,7 +800,7 @@ static int set_var_str(struct irx_parser *p,
 /*  Evaluate the expression of an instruction that has sub-keywords   */
 /* ------------------------------------------------------------------ */
 
-static int eval_stopping_at(struct irx_parser *p, int stop_set, PLstr out)
+static int eval_stopping_at(struct irx_parser *p, int stop_set, lstr_t *out)
 {
     p->stop_set = stop_set;
     int rc = irx_pars_eval_expr(p, out);
@@ -815,7 +815,7 @@ static int eval_stopping_at(struct irx_parser *p, int stop_set, PLstr out)
 /*  expression, then restores tok_pos to saved. Result is put in out. */
 /* ------------------------------------------------------------------ */
 
-static int eval_at(struct irx_parser *p, int cond_pos, PLstr out)
+static int eval_at(struct irx_parser *p, int cond_pos, lstr_t *out)
 {
     int saved = p->tok_pos;
     int rc;
@@ -835,10 +835,10 @@ static int eval_at(struct irx_parser *p, int cond_pos, PLstr out)
 
 /* Value of the control variable.  A dropped one is its own name. */
 static int get_ctrl_var(struct irx_parser *p, const struct irx_exec_frame *f,
-                        PLstr val)
+                        lstr_t *val)
 {
-    Lstr name;
-    Lzeroinit(&name);
+    lstr_t name;
+    lstr_init(&name);
 
     if (lstr_set_bytes(p->alloc, &name, f->ctrl_name,
                        (size_t)f->ctrl_name_len) != LSTR_OK)
@@ -850,23 +850,23 @@ static int get_ctrl_var(struct irx_parser *p, const struct irx_exec_frame *f,
         lstr_set_bytes(p->alloc, val, f->ctrl_name,
                        (size_t)f->ctrl_name_len) != LSTR_OK)
     {
-        Lfree(p->alloc, &name);
+        lstr_free(p->alloc, &name);
         return fail(p, IRXPARS_NOMEM);
     }
-    Lfree(p->alloc, &name);
+    lstr_free(p->alloc, &name);
     return IRXPARS_OK;
 }
 
 /* Evaluate the WHILE or UNTIL expression of a loop. */
 static int do_condition(struct irx_parser *p, int cond_pos, int *truth)
 {
-    Lstr cond;
+    lstr_t cond;
     long v = 0;
-    Lzeroinit(&cond);
+    lstr_init(&cond);
 
     int rc = eval_at(p, cond_pos, &cond);
     *truth = rc == IRXPARS_OK && irx_lstr_to_long(&cond, &v) && v != 0;
-    Lfree(p->alloc, &cond);
+    lstr_free(p->alloc, &cond);
     return rc;
 }
 
@@ -877,9 +877,9 @@ static int do_test(struct irx_parser *p, struct irx_exec_frame *f, int *again)
 
     if (f->has_to)
     {
-        Lstr val;
+        lstr_t val;
         int cmp = 0;
-        Lzeroinit(&val);
+        lstr_init(&val);
 
         int rc = get_ctrl_var(p, f, &val);
         if (rc == IRXPARS_OK)
@@ -891,7 +891,7 @@ static int do_test(struct irx_parser *p, struct irx_exec_frame *f, int *again)
                 rc = fail(p, arc);
             }
         }
-        Lfree(p->alloc, &val);
+        lstr_free(p->alloc, &val);
         if (rc != IRXPARS_OK)
         {
             return rc;
@@ -928,8 +928,8 @@ static int do_test(struct irx_parser *p, struct irx_exec_frame *f, int *again)
 /* Add the step to the control variable. */
 static int do_step(struct irx_parser *p, struct irx_exec_frame *f)
 {
-    Lstr val;
-    Lzeroinit(&val);
+    lstr_t val;
+    lstr_init(&val);
 
     int rc = get_ctrl_var(p, f, &val);
     if (rc == IRXPARS_OK)
@@ -944,9 +944,9 @@ static int do_step(struct irx_parser *p, struct irx_exec_frame *f)
     if (rc == IRXPARS_OK)
     {
         rc = set_var_str(p, f->ctrl_name, f->ctrl_name_len,
-                         (const char *)val.pstr, (int)val.len);
+                         (const char *)val.data, (int)val.len);
     }
-    Lfree(p->alloc, &val);
+    lstr_free(p->alloc, &val);
     return rc;
 }
 
@@ -1036,13 +1036,13 @@ static int kw_exit(struct irx_parser *p)
 
     if (!tok_ends_clause(cur_tok(p)))
     {
-        Lstr result;
-        Lzeroinit(&result);
+        lstr_t result;
+        lstr_init(&result);
         if (irx_pars_eval_expr(p, &result) == IRXPARS_OK)
         {
             irx_lstr_to_long(&result, &rc_val);
         }
-        Lfree(p->alloc, &result);
+        lstr_free(p->alloc, &result);
     }
 
     p->exit_requested = 1;
@@ -1060,7 +1060,7 @@ static int kw_exit(struct irx_parser *p)
 /* ------------------------------------------------------------------ */
 
 /* An expression of the header whose value must be a number. */
-static int do_number(struct irx_parser *p, PLstr out)
+static int do_number(struct irx_parser *p, lstr_t *out)
 {
     int rc = irx_pars_eval_expr(p, out);
     if (rc == IRXPARS_OK && _Lisnum(out) == LNUM_NOT_NUM)
@@ -1073,8 +1073,8 @@ static int do_number(struct irx_parser *p, PLstr out)
 /* The repetition count of DO n and FOR. */
 static int do_count(struct irx_parser *p, struct irx_exec_frame *f)
 {
-    Lstr tmp;
-    Lzeroinit(&tmp);
+    lstr_t tmp;
+    lstr_init(&tmp);
 
     int rc = irx_pars_eval_expr(p, &tmp);
     if (rc == IRXPARS_OK && !irx_lstr_to_long(&tmp, &f->ctrl_count))
@@ -1082,23 +1082,23 @@ static int do_count(struct irx_parser *p, struct irx_exec_frame *f)
         rc = fail(p, IRXPARS_SYNTAX);
     }
     f->has_count = 1;
-    Lfree(p->alloc, &tmp);
+    lstr_free(p->alloc, &tmp);
     return rc;
 }
 
 /* A step of 0 counts as not negative (p.36). */
 static int do_step_sign(struct irx_parser *p, struct irx_exec_frame *f)
 {
-    Lstr zero;
+    lstr_t zero;
     int cmp = 0;
-    Lzeroinit(&zero);
+    lstr_init(&zero);
 
     if (lstr_set_bytes(p->alloc, &zero, "0", 1) != LSTR_OK)
     {
         return fail(p, IRXPARS_NOMEM);
     }
     int arc = irx_arith_compare(p->envblock, &f->ctrl_by, &zero, &cmp);
-    Lfree(p->alloc, &zero);
+    lstr_free(p->alloc, &zero);
     if (arc != IRXPARS_OK)
     {
         return fail(p, arc);
@@ -1111,9 +1111,9 @@ static int do_step_sign(struct irx_parser *p, struct irx_exec_frame *f)
  * around it. */
 static int set_initial_value(struct irx_parser *p,
                              const struct irx_exec_frame *f,
-                             const PLstr start)
+                             const lstr_t *start)
 {
-    const char *first = (const char *)start->pstr;
+    const char *first = (const char *)start->data;
     int len = (int)start->len;
 
     while (len > 0 && isspace((unsigned char)first[0]))
@@ -1133,11 +1133,11 @@ static int set_initial_value(struct irx_parser *p,
  * gets its initial value (p.36). */
 static int do_control(struct irx_parser *p, struct irx_exec_frame *f)
 {
-    Lstr start;
-    Lstr tmp;
+    lstr_t start;
+    lstr_t tmp;
     int has_by = 0;
-    Lzeroinit(&start);
-    Lzeroinit(&tmp);
+    lstr_init(&start);
+    lstr_init(&tmp);
 
     f->do_type = DO_CTRL;
     f->ctrl_tok = cur_tok(p);
@@ -1148,7 +1148,7 @@ static int do_control(struct irx_parser *p, struct irx_exec_frame *f)
     int rc = do_number(p, &start);
     while (rc == IRXPARS_OK)
     {
-        PLstr into = NULL;
+        lstr_t *into = NULL;
 
         if (!f->has_to && sym_matches(cur_tok(p), "TO"))
         {
@@ -1172,7 +1172,7 @@ static int do_control(struct irx_parser *p, struct irx_exec_frame *f)
         }
         advance_tok(p); /* the sub-keyword */
         rc = do_number(p, &tmp);
-        if (rc == IRXPARS_OK && Lstrcpy(p->alloc, into, &tmp) != LSTR_OK)
+        if (rc == IRXPARS_OK && lstr_copy(p->alloc, into, &tmp) != LSTR_OK)
         {
             rc = fail(p, IRXPARS_NOMEM);
         }
@@ -1192,8 +1192,8 @@ static int do_control(struct irx_parser *p, struct irx_exec_frame *f)
         rc = set_initial_value(p, f, &start);
     }
 
-    Lfree(p->alloc, &start);
-    Lfree(p->alloc, &tmp);
+    lstr_free(p->alloc, &start);
+    lstr_free(p->alloc, &tmp);
     return rc;
 }
 
@@ -1459,20 +1459,20 @@ static int kw_leave(struct irx_parser *p)
  * behind it. */
 static int eval_condition(struct irx_parser *p, int *cond_true)
 {
-    Lstr cond;
+    lstr_t cond;
     long cond_val = 0;
     int rc;
 
-    Lzeroinit(&cond);
+    lstr_init(&cond);
     rc = eval_stopping_at(p, IRX_STOP_THEN, &cond);
     if (rc != IRXPARS_OK)
     {
-        Lfree(p->alloc, &cond);
+        lstr_free(p->alloc, &cond);
         return rc;
     }
     irx_lstr_to_long(&cond, &cond_val);
     *cond_true = (cond_val != 0);
-    Lfree(p->alloc, &cond);
+    lstr_free(p->alloc, &cond);
 
     /* THEN is required; clause ends may stand in front of it. */
     skip_terminators(p);
@@ -1667,16 +1667,16 @@ static int kw_otherwise(struct irx_parser *p)
 
 /* ------------------------------------------------------------------ */
 /*  BIF dispatch helper: find + invoke a BIF by upper-case name with  */
-/*  a pre-built PLstr argument array.                                 */
+/*  a pre-built lstr_t * argument array.                              */
 /*                                                                    */
 /*  Returns IRXPARS_OK on success (*out holds the return value;       */
-/*  caller must Lfree it), -1 if the name is not a known BIF,        */
+/*  caller must lstr_free it), -1 if the name is not a known BIF,    */
 /*  or another IRXPARS_* code on handler failure.                     */
 /* ------------------------------------------------------------------ */
 
 static int bif_dispatch(struct irx_parser *p,
                         const unsigned char *name, size_t name_len,
-                        PLstr *argptrs, int argc, Lstr *out)
+                        lstr_t **argptrs, int argc, lstr_t *out)
 {
     const struct irx_bif_entry *bif;
 
@@ -1690,7 +1690,7 @@ static int bif_dispatch(struct irx_parser *p,
     {
         return fail(p, IRXPARS_SYNTAX);
     }
-    Lzeroinit(out);
+    lstr_init(out);
     return bif->handler(p, argc, argptrs, out);
 }
 
@@ -1708,7 +1708,7 @@ static int kw_call(struct irx_parser *p)
     struct irx_exec_frame *f;
     char linebuf[32];
     int n;
-    Lstr *new_args = NULL;
+    lstr_t *new_args = NULL;
     int *new_exists = NULL;
     int argc = 0;
     int after_comma = 0;
@@ -1726,8 +1726,8 @@ static int kw_call(struct irx_parser *p)
     advance_tok(p);
 
     /* Allocate argument arrays. */
-    new_args = (Lstr *)p->alloc->alloc(
-        (size_t)IRX_MAX_ARGS * sizeof(Lstr), p->alloc->ctx);
+    new_args = (lstr_t *)p->alloc->alloc(
+        (size_t)IRX_MAX_ARGS * sizeof(lstr_t), p->alloc->ctx);
     new_exists = (int *)p->alloc->alloc(
         (size_t)IRX_MAX_ARGS * sizeof(int), p->alloc->ctx);
     if (new_args == NULL || new_exists == NULL)
@@ -1735,7 +1735,7 @@ static int kw_call(struct irx_parser *p)
         rc = fail(p, IRXPARS_NOMEM);
         goto err;
     }
-    memset(new_args, 0, (size_t)IRX_MAX_ARGS * sizeof(Lstr));
+    memset(new_args, 0, (size_t)IRX_MAX_ARGS * sizeof(lstr_t));
     memset(new_exists, 0, (size_t)IRX_MAX_ARGS * sizeof(int));
 
     /* Parse comma-separated arguments until clause end.
@@ -1754,7 +1754,7 @@ static int kw_call(struct irx_parser *p)
                 cur_tok(p)->tok_type == TOK_COMMA)
             {
                 /* Omitted argument at this position. */
-                Lzeroinit(&new_args[argc]);
+                lstr_init(&new_args[argc]);
                 new_exists[argc] = 0;
                 argc++;
                 advance_tok(p);
@@ -1771,19 +1771,19 @@ static int kw_call(struct irx_parser *p)
                         rc = fail(p, IRXPARS_SYNTAX);
                         goto err;
                     }
-                    Lzeroinit(&new_args[argc]);
+                    lstr_init(&new_args[argc]);
                     new_exists[argc] = 0;
                     argc++;
                 }
                 break;
             }
             /* Evaluate the expression for this argument position. */
-            Lzeroinit(&new_args[argc]);
+            lstr_init(&new_args[argc]);
             rc = parse_or(p, &new_args[argc]);
             if (rc != IRXPARS_OK)
             {
                 /* eval may have partially allocated into new_args[argc]. */
-                Lfree(p->alloc, &new_args[argc]);
+                lstr_free(p->alloc, &new_args[argc]);
                 goto err;
             }
             new_exists[argc] = 1;
@@ -1809,16 +1809,16 @@ static int kw_call(struct irx_parser *p)
     if (label_pos < 0)
     {
         /* SC28-1883-0 §6.4 step 2: try the built-in functions. */
-        PLstr argptrs[IRX_MAX_ARGS];
-        Lstr bif_out;
-        Lstr result_key;
+        lstr_t *argptrs[IRX_MAX_ARGS];
+        lstr_t bif_out;
+        lstr_t result_key;
         int bif_rc;
 
         for (i = 0; i < IRX_MAX_ARGS; i++)
         {
             argptrs[i] = (i < argc) ? &new_args[i] : NULL;
         }
-        Lzeroinit(&bif_out);
+        lstr_init(&bif_out);
         bif_rc = bif_dispatch(p, (const unsigned char *)label,
                               (size_t)label_len, argptrs, argc, &bif_out);
         if (bif_rc == -1)
@@ -1828,24 +1828,24 @@ static int kw_call(struct irx_parser *p)
         }
         if (bif_rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &bif_out);
+            lstr_free(p->alloc, &bif_out);
             rc = bif_rc;
             goto err;
         }
         /* Store BIF return value in RESULT special variable. */
-        Lzeroinit(&result_key);
+        lstr_init(&result_key);
         if (lstr_set_bytes(p->alloc, &result_key, "RESULT", 6) == LSTR_OK)
         {
             vpool_set(p->vpool, &result_key, &bif_out);
-            Lfree(p->alloc, &result_key);
+            lstr_free(p->alloc, &result_key);
         }
-        Lfree(p->alloc, &bif_out);
+        lstr_free(p->alloc, &bif_out);
         for (i = 0; i < argc; i++)
         {
-            Lfree(p->alloc, &new_args[i]);
+            lstr_free(p->alloc, &new_args[i]);
         }
         p->alloc->dealloc(new_args,
-                          (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+                          (size_t)IRX_MAX_ARGS * sizeof(lstr_t),
                           p->alloc->ctx);
         p->alloc->dealloc(new_exists,
                           (size_t)IRX_MAX_ARGS * sizeof(int),
@@ -1889,10 +1889,10 @@ err:
     {
         for (i = 0; i < argc; i++)
         {
-            Lfree(p->alloc, &new_args[i]);
+            lstr_free(p->alloc, &new_args[i]);
         }
         p->alloc->dealloc(new_args,
-                          (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+                          (size_t)IRX_MAX_ARGS * sizeof(lstr_t),
                           p->alloc->ctx);
     }
     if (new_exists != NULL)
@@ -1922,10 +1922,10 @@ static void call_frame_leave(struct irx_parser *p, struct irx_exec_frame *f)
     {
         for (int j = 0; j < p->call_argc; j++)
         {
-            Lfree(p->alloc, &p->call_args[j]);
+            lstr_free(p->alloc, &p->call_args[j]);
         }
         p->alloc->dealloc(p->call_args,
-                          (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+                          (size_t)IRX_MAX_ARGS * sizeof(lstr_t),
                           p->alloc->ctx);
     }
     if (p->call_arg_exists != NULL)
@@ -1984,7 +1984,7 @@ static void leave_all_routines(struct irx_parser *p)
  * environment yet (#343).  It fails as a command the environment does
  * not know: RC = -3, and FAILURE (or ERROR) if trapped.  `line` is the
  * line of its clause, for SIGL. */
-static int command_failed(struct irx_parser *p, const Lstr *cmd, int line)
+static int command_failed(struct irx_parser *p, const lstr_t *cmd, int line)
 {
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
     char rc_text[12];
@@ -2005,7 +2005,7 @@ static int command_failed(struct irx_parser *p, const Lstr *cmd, int line)
     {
         return IRXPARS_OK;
     }
-    irx_cond_command(p->envblock, cond, (const unsigned char *)cmd->pstr,
+    irx_cond_command(p->envblock, cond, (const unsigned char *)cmd->data,
                      cmd->len);
 
     int label_pos = (cond == COND_FAILURE) ? es->traps.failure_label
@@ -2044,18 +2044,18 @@ static int kw_return(struct irx_parser *p)
 {
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
     struct irx_exec_frame *f;
-    Lstr result;
+    lstr_t result;
     int have_result = 0;
     int i;
 
-    Lzeroinit(&result);
+    lstr_init(&result);
 
     if (!tok_ends_clause(cur_tok(p)))
     {
         int rc = irx_pars_eval_expr(p, &result);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &result);
+            lstr_free(p->alloc, &result);
             return rc;
         }
         have_result = 1;
@@ -2086,15 +2086,15 @@ static int kw_return(struct irx_parser *p)
     /* Set RESULT in the caller's variable pool (now restored). */
     if (have_result)
     {
-        Lstr key;
-        Lzeroinit(&key);
+        lstr_t key;
+        lstr_init(&key);
         if (lstr_set_bytes(p->alloc, &key, "RESULT", 6) == LSTR_OK)
         {
             vpool_set(p->vpool, &key, &result);
-            Lfree(p->alloc, &key);
+            lstr_free(p->alloc, &key);
         }
     }
-    Lfree(p->alloc, &result);
+    lstr_free(p->alloc, &result);
 
     p->tok_pos = f->call_return_pos;
     es->top = i; /* pop everything up to and including CALL frame */
@@ -2104,15 +2104,15 @@ no_call_frame:
     /* No CALL frame on stack: set RESULT at top level, treat as EXIT 0. */
     if (have_result)
     {
-        Lstr key;
-        Lzeroinit(&key);
+        lstr_t key;
+        lstr_init(&key);
         if (lstr_set_bytes(p->alloc, &key, "RESULT", 6) == LSTR_OK)
         {
             vpool_set(p->vpool, &key, &result);
-            Lfree(p->alloc, &key);
+            lstr_free(p->alloc, &key);
         }
     }
-    Lfree(p->alloc, &result);
+    lstr_free(p->alloc, &result);
     p->exit_requested = 1;
     p->exit_rc = 0;
     return IRXPARS_OK;
@@ -2183,7 +2183,7 @@ static int kw_procedure(struct irx_parser *p)
             /* Parse each name in the expose list. */
             while (!tok_ends_clause(cur_tok(p)))
             {
-                Lstr ename;
+                lstr_t ename;
                 int rc;
                 size_t el;
 
@@ -2198,8 +2198,8 @@ static int kw_procedure(struct irx_parser *p)
                  * each resulting name (or stem if it ends with '.'). */
                 if (t->tok_type == TOK_LPAREN)
                 {
-                    Lstr iname;
-                    Lstr ival;
+                    lstr_t iname;
+                    lstr_t ival;
                     size_t ipos;
                     size_t ilen;
 
@@ -2210,10 +2210,10 @@ static int kw_procedure(struct irx_parser *p)
                         return fail(p, IRXPARS_SYNTAX);
                     }
 
-                    Lzeroinit(&iname);
+                    lstr_init(&iname);
                     if (set_upper_from_tok(p->alloc, &iname, t) != LSTR_OK)
                     {
-                        Lfree(p->alloc, &iname);
+                        lstr_free(p->alloc, &iname);
                         return fail(p, IRXPARS_NOMEM);
                     }
                     advance_tok(p); /* consume varname */
@@ -2221,15 +2221,15 @@ static int kw_procedure(struct irx_parser *p)
                     t = cur_tok(p);
                     if (t == NULL || t->tok_type != TOK_RPAREN)
                     {
-                        Lfree(p->alloc, &iname);
+                        lstr_free(p->alloc, &iname);
                         return fail(p, IRXPARS_SYNTAX);
                     }
                     advance_tok(p); /* consume ) */
 
                     /* Look up in the caller's pool (f->saved_vpool). */
-                    Lzeroinit(&ival);
+                    lstr_init(&ival);
                     vpool_get(f->saved_vpool, &iname, &ival);
-                    Lfree(p->alloc, &iname);
+                    lstr_free(p->alloc, &iname);
 
                     /* Split ival by whitespace and expose each word. */
                     ilen = ival.len;
@@ -2240,13 +2240,13 @@ static int kw_procedure(struct irx_parser *p)
                         size_t wend;
 
                         while (ipos < ilen &&
-                               isspace((unsigned char)ival.pstr[ipos]))
+                               isspace((unsigned char)ival.data[ipos]))
                         {
                             ipos++;
                         }
                         wstart = ipos;
                         while (ipos < ilen &&
-                               !isspace((unsigned char)ival.pstr[ipos]))
+                               !isspace((unsigned char)ival.data[ipos]))
                         {
                             ipos++;
                         }
@@ -2256,20 +2256,20 @@ static int kw_procedure(struct irx_parser *p)
                             break;
                         }
 
-                        Lzeroinit(&ename);
-                        if (Lfx(p->alloc, &ename,
-                                wend - wstart) != LSTR_OK)
+                        lstr_init(&ename);
+                        if (lstr_reserve(p->alloc, &ename,
+                                         wend - wstart) != LSTR_OK)
                         {
-                            Lfree(p->alloc, &ival);
+                            lstr_free(p->alloc, &ival);
                             return fail(p, IRXPARS_NOMEM);
                         }
-                        memcpy(ename.pstr, ival.pstr + wstart,
+                        memcpy(ename.data, ival.data + wstart,
                                wend - wstart);
                         ename.len = wend - wstart;
-                        upper_bytes(ename.pstr, ename.len);
+                        upper_bytes(ename.data, ename.len);
 
                         el = ename.len;
-                        if (el > 0 && ename.pstr[el - 1] == '.')
+                        if (el > 0 && ename.data[el - 1] == '.')
                         {
                             vpool_expose_stem(child, &ename);
                         }
@@ -2277,9 +2277,9 @@ static int kw_procedure(struct irx_parser *p)
                         {
                             vpool_expose_var(child, &ename);
                         }
-                        Lfree(p->alloc, &ename);
+                        lstr_free(p->alloc, &ename);
                     }
-                    Lfree(p->alloc, &ival);
+                    lstr_free(p->alloc, &ival);
                     continue;
                 }
 
@@ -2288,18 +2288,18 @@ static int kw_procedure(struct irx_parser *p)
                     break;
                 }
 
-                Lzeroinit(&ename);
+                lstr_init(&ename);
                 rc = set_upper_from_tok(p->alloc, &ename, t);
                 if (rc != LSTR_OK)
                 {
-                    Lfree(p->alloc, &ename);
+                    lstr_free(p->alloc, &ename);
                     return fail(p, IRXPARS_NOMEM);
                 }
                 advance_tok(p);
 
                 /* Names ending with '.' are stem names. */
                 el = ename.len;
-                if (el > 0 && ename.pstr[el - 1] == '.')
+                if (el > 0 && ename.data[el - 1] == '.')
                 {
                     vpool_expose_stem(child, &ename);
                 }
@@ -2307,7 +2307,7 @@ static int kw_procedure(struct irx_parser *p)
                 {
                     vpool_expose_var(child, &ename);
                 }
-                Lfree(p->alloc, &ename);
+                lstr_free(p->alloc, &ename);
             }
         }
     }
@@ -2343,14 +2343,14 @@ static int arg_assign_words(struct irx_parser *p,
 
     for (i = 0; i < nvar; i++)
     {
-        Lstr val;
-        Lstr key;
+        lstr_t val;
+        lstr_t key;
         size_t wstart;
         size_t wend;
         int rc;
 
-        Lzeroinit(&val);
-        Lzeroinit(&key);
+        lstr_init(&val);
+        lstr_init(&key);
 
         if (i == nvar - 1)
         {
@@ -2381,25 +2381,25 @@ static int arg_assign_words(struct irx_parser *p,
         if (wend > wstart)
         {
             size_t vlen = wend - wstart;
-            if (Lfx(p->alloc, &val, vlen) != LSTR_OK)
+            if (lstr_reserve(p->alloc, &val, vlen) != LSTR_OK)
             {
                 return fail(p, IRXPARS_NOMEM);
             }
-            memcpy(val.pstr, src + wstart, vlen);
+            memcpy(val.data, src + wstart, vlen);
             val.len = vlen;
-            upper_bytes(val.pstr, vlen);
+            upper_bytes(val.data, vlen);
         }
 
         rc = lstr_set_bytes(p->alloc, &key, ARG_VAR(vars, i),
                             (size_t)var_lens[i]);
         if (rc != LSTR_OK)
         {
-            Lfree(p->alloc, &val);
+            lstr_free(p->alloc, &val);
             return fail(p, IRXPARS_NOMEM);
         }
         vpool_set(p->vpool, &key, &val);
-        Lfree(p->alloc, &key);
-        Lfree(p->alloc, &val);
+        lstr_free(p->alloc, &key);
+        lstr_free(p->alloc, &val);
     }
 
     *pos_inout = pos;
@@ -2482,9 +2482,9 @@ static int kw_arg(struct irx_parser *p)
         pos = 0;
         if (arg_idx < p->call_argc && p->call_arg_exists != NULL &&
             p->call_arg_exists[arg_idx] && p->call_args != NULL &&
-            p->call_args[arg_idx].pstr != NULL)
+            p->call_args[arg_idx].data != NULL)
         {
-            src = p->call_args[arg_idx].pstr;
+            src = p->call_args[arg_idx].data;
             srclen = p->call_args[arg_idx].len;
         }
 
@@ -2623,19 +2623,19 @@ static int kw_signal(struct irx_parser *p)
     /* SIGNAL VALUE expr — evaluate expression, use result as label name. */
     if (sym_matches(t, "VALUE"))
     {
-        Lstr result;
+        lstr_t result;
         int rc;
         size_t n;
 
         advance_tok(p);
-        Lzeroinit(&result);
+        lstr_init(&result);
         rc = irx_pars_eval_expr(p, &result);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &result);
+            lstr_free(p->alloc, &result);
             return rc;
         }
-        upper_bytes(result.pstr, result.len);
+        upper_bytes(result.data, result.len);
         n = result.len;
         if (n >= (size_t)CTRL_NAME_MAX)
         {
@@ -2643,11 +2643,11 @@ static int kw_signal(struct irx_parser *p)
         }
         if (n > 0)
         {
-            memcpy(label, result.pstr, n);
+            memcpy(label, result.data, n);
         }
         label[n] = '\0';
         label_len = (int)n;
-        Lfree(p->alloc, &result);
+        lstr_free(p->alloc, &result);
 
         label_pos = irx_ctrl_label_find(p, label, label_len);
         if (label_pos < 0)
@@ -2758,14 +2758,14 @@ static int parse_assign_segment(struct irx_parser *p,
 
     for (i = 0; i < nvar; i++)
     {
-        Lstr val;
-        Lstr key;
+        lstr_t val;
+        lstr_t key;
         size_t wstart;
         size_t wend;
         int rc;
 
-        Lzeroinit(&val);
-        Lzeroinit(&key);
+        lstr_init(&val);
+        lstr_init(&key);
 
         if (i == last_real)
         {
@@ -2801,11 +2801,11 @@ static int parse_assign_segment(struct irx_parser *p,
         {
             size_t vlen = wend - wstart;
 
-            if (Lfx(p->alloc, &val, vlen) != LSTR_OK)
+            if (lstr_reserve(p->alloc, &val, vlen) != LSTR_OK)
             {
                 return fail(p, IRXPARS_NOMEM);
             }
-            memcpy(val.pstr, src + wstart, vlen);
+            memcpy(val.data, src + wstart, vlen);
             val.len = vlen;
         }
 
@@ -2814,13 +2814,13 @@ static int parse_assign_segment(struct irx_parser *p,
                             (size_t)var_lens[i]);
         if (rc != LSTR_OK)
         {
-            Lfree(p->alloc, &val);
+            lstr_free(p->alloc, &val);
             return fail(p, IRXPARS_NOMEM);
         }
 
         vpool_set(p->vpool, &key, &val);
-        Lfree(p->alloc, &key);
-        Lfree(p->alloc, &val);
+        lstr_free(p->alloc, &key);
+        lstr_free(p->alloc, &val);
     }
 
     return IRXPARS_OK;
@@ -2946,16 +2946,16 @@ static int parse_apply_template(struct irx_parser *p,
                 !(tsym->tok_flags & TOKF_CONSTANT) &&
                 trp != NULL && trp->tok_type == TOK_RPAREN)
             {
-                Lstr pkey;
-                Lstr pval;
+                lstr_t pkey;
+                lstr_t pval;
                 size_t plen;
                 int found;
                 size_t si;
                 size_t seg_end;
                 size_t new_scan;
 
-                Lzeroinit(&pkey);
-                Lzeroinit(&pval);
+                lstr_init(&pkey);
+                lstr_init(&pval);
 
                 rc = set_upper_from_tok(p->alloc, &pkey, tsym);
                 if (rc != LSTR_OK)
@@ -2967,18 +2967,18 @@ static int parse_apply_template(struct irx_parser *p,
                 /* Fetch the variable's value; use as search pattern. */
                 if (vpool_get(p->vpool, &pkey, &pval) != VPOOL_OK)
                 {
-                    Lzeroinit(&pval); /* not found: empty pattern */
+                    lstr_init(&pval); /* not found: empty pattern */
                 }
-                Lfree(p->alloc, &pkey);
+                lstr_free(p->alloc, &pkey);
 
                 advance_tok(p); /* ( */
                 advance_tok(p); /* sym */
                 advance_tok(p); /* ) */
 
-                plen = pval.len; /* save before possible Lfree */
+                plen = pval.len; /* save before possible lstr_free */
                 if (plen == 0 || src == NULL)
                 {
-                    Lfree(p->alloc, &pval);
+                    lstr_free(p->alloc, &pval);
                     /* Empty pattern: split at current position. */
                     rc = parse_assign_segment(p, src, scan_pos, scan_pos,
                                               var_names, var_lens, var_dots,
@@ -2994,13 +2994,13 @@ static int parse_apply_template(struct irx_parser *p,
                 found = -1;
                 for (si = scan_pos; si + plen <= srclen; si++)
                 {
-                    if (memcmp(src + si, pval.pstr, plen) == 0)
+                    if (memcmp(src + si, pval.data, plen) == 0)
                     {
                         found = (int)si;
                         break;
                     }
                 }
-                Lfree(p->alloc, &pval);
+                lstr_free(p->alloc, &pval);
 
                 if (found >= 0)
                 {
@@ -3152,14 +3152,14 @@ static int parse_apply_template(struct irx_parser *p,
         /* String literal pattern: TOK_STRING */
         if (t->tok_type == TOK_STRING)
         {
-            Lstr pat;
+            lstr_t pat;
             size_t plen;
             int found;
             size_t si;
             size_t seg_end;
             size_t new_scan;
 
-            Lzeroinit(&pat);
+            lstr_init(&pat);
             rc = lstr_set_bytes(p->alloc, &pat, t->tok_text, t->tok_length);
             if (rc != LSTR_OK)
             {
@@ -3172,23 +3172,23 @@ static int parse_apply_template(struct irx_parser *p,
             }
             advance_tok(p);
 
-            plen = pat.len; /* save before Lfree */
+            plen = pat.len; /* save before lstr_free */
             if (plen == 0 || src == NULL)
             {
-                Lfree(p->alloc, &pat);
+                lstr_free(p->alloc, &pat);
                 continue; /* empty pattern: no split */
             }
 
             found = -1;
             for (si = scan_pos; si + plen <= srclen; si++)
             {
-                if (memcmp(src + si, pat.pstr, plen) == 0)
+                if (memcmp(src + si, pat.data, plen) == 0)
                 {
                     found = (int)si;
                     break;
                 }
             }
-            Lfree(p->alloc, &pat);
+            lstr_free(p->alloc, &pat);
 
             if (found >= 0)
             {
@@ -3300,23 +3300,23 @@ static int kw_numeric(struct irx_parser *p)
 
     if (memcmp(kbuf, "DIGITS", 6) == 0 && kn == 6)
     {
-        Lstr val;
+        lstr_t val;
         long n;
         int rc2;
-        Lzeroinit(&val);
+        lstr_init(&val);
         rc2 = irx_pars_eval_expr(p, &val);
         if (rc2 != IRXPARS_OK)
         {
-            Lfree(p->alloc, &val);
+            lstr_free(p->alloc, &val);
             return rc2;
         }
         if (!irx_lstr_to_long(&val, &n) || n < 1 || n > NUMERIC_DIGITS_MAX)
         {
-            Lfree(p->alloc, &val);
+            lstr_free(p->alloc, &val);
             skip_to_clause_end(p);
             return fail(p, IRXPARS_SYNTAX);
         }
-        Lfree(p->alloc, &val);
+        lstr_free(p->alloc, &val);
         if (wk != NULL)
         {
             wk->wkbi_digits = (int)n;
@@ -3324,14 +3324,14 @@ static int kw_numeric(struct irx_parser *p)
     }
     else if (memcmp(kbuf, "FUZZ", 4) == 0 && kn == 4)
     {
-        Lstr val;
+        lstr_t val;
         long n;
         int rc2;
-        Lzeroinit(&val);
+        lstr_init(&val);
         rc2 = irx_pars_eval_expr(p, &val);
         if (rc2 != IRXPARS_OK)
         {
-            Lfree(p->alloc, &val);
+            lstr_free(p->alloc, &val);
             return rc2;
         }
         {
@@ -3339,12 +3339,12 @@ static int kw_numeric(struct irx_parser *p)
                                           : NUMERIC_DIGITS_DEFAULT;
             if (!irx_lstr_to_long(&val, &n) || n < 0 || n >= cur_digits)
             {
-                Lfree(p->alloc, &val);
+                lstr_free(p->alloc, &val);
                 skip_to_clause_end(p);
                 return fail(p, IRXPARS_SYNTAX);
             }
         }
-        Lfree(p->alloc, &val);
+        lstr_free(p->alloc, &val);
         if (wk != NULL)
         {
             wk->wkbi_fuzz = (int)n;
@@ -3409,12 +3409,12 @@ static int kw_parse(struct irx_parser *p)
     int arg_idx = 0;
     int hit_comma = 0;
     int rc = IRXPARS_OK;
-    Lstr source_str; /* built source for non-ARG sources   */
-    Lstr upper_copy; /* uppercase working copy when needed */
+    lstr_t source_str; /* built source for non-ARG sources   */
+    lstr_t upper_copy; /* uppercase working copy when needed */
     const struct irx_token *sk;
 
-    Lzeroinit(&source_str);
-    Lzeroinit(&upper_copy);
+    lstr_init(&source_str);
+    lstr_init(&upper_copy);
 
     /* UPPER modifier. */
     if (sym_matches(cur_tok(p), "UPPER"))
@@ -3439,7 +3439,7 @@ static int kw_parse(struct irx_parser *p)
     else if (sym_matches(sk, "VAR"))
     {
         const struct irx_token *vn;
-        Lstr key;
+        lstr_t key;
 
         advance_tok(p);
         vn = cur_tok(p);
@@ -3449,7 +3449,7 @@ static int kw_parse(struct irx_parser *p)
             skip_to_clause_end(p);
             return fail(p, IRXPARS_SYNTAX);
         }
-        Lzeroinit(&key);
+        lstr_init(&key);
         rc = set_upper_from_tok(p->alloc, &key, vn);
         advance_tok(p);
         if (rc != LSTR_OK)
@@ -3458,7 +3458,7 @@ static int kw_parse(struct irx_parser *p)
         }
         /* If the variable is not set, source_str stays empty. */
         vpool_get(p->vpool, &key, &source_str);
-        Lfree(p->alloc, &key);
+        lstr_free(p->alloc, &key);
         rc = IRXPARS_OK;
     }
     else if (sym_matches(sk, "VALUE"))
@@ -3488,7 +3488,7 @@ static int kw_parse(struct irx_parser *p)
             p->tok_count = saved_count;
             if (rc != IRXPARS_OK)
             {
-                Lfree(p->alloc, &source_str);
+                lstr_free(p->alloc, &source_str);
                 return rc;
             }
             p->tok_pos = with_pos + 1;
@@ -3597,21 +3597,21 @@ static int kw_parse(struct irx_parser *p)
 
     if (rc != IRXPARS_OK)
     {
-        Lfree(p->alloc, &source_str);
+        lstr_free(p->alloc, &source_str);
         return rc;
     }
 
     /* Uppercase the source once for non-ARG PARSE UPPER. */
-    if (!is_arg && upper && source_str.pstr != NULL && source_str.len > 0)
+    if (!is_arg && upper && source_str.data != NULL && source_str.len > 0)
     {
-        rc = Lfx(p->alloc, &upper_copy, source_str.len);
+        rc = lstr_reserve(p->alloc, &upper_copy, source_str.len);
         if (rc != LSTR_OK)
         {
-            Lfree(p->alloc, &source_str);
+            lstr_free(p->alloc, &source_str);
             return fail(p, IRXPARS_NOMEM);
         }
-        memcpy(upper_copy.pstr, source_str.pstr, source_str.len);
-        upper_bytes(upper_copy.pstr, source_str.len);
+        memcpy(upper_copy.data, source_str.data, source_str.len);
+        upper_bytes(upper_copy.data, source_str.len);
         upper_copy.len = source_str.len;
     }
 
@@ -3630,9 +3630,9 @@ static int kw_parse(struct irx_parser *p)
                 p->call_arg_exists != NULL &&
                 p->call_arg_exists[arg_idx] &&
                 p->call_args != NULL &&
-                p->call_args[arg_idx].pstr != NULL)
+                p->call_args[arg_idx].data != NULL)
             {
-                raw_src = p->call_args[arg_idx].pstr;
+                raw_src = p->call_args[arg_idx].data;
                 raw_len = p->call_args[arg_idx].len;
             }
             arg_idx++;
@@ -3640,18 +3640,18 @@ static int kw_parse(struct irx_parser *p)
             if (upper && raw_src != NULL && raw_len > 0)
             {
                 /* Uppercase this argument for the current template only. */
-                Lfree(p->alloc, &upper_copy);
-                Lzeroinit(&upper_copy);
-                rc = Lfx(p->alloc, &upper_copy, raw_len);
+                lstr_free(p->alloc, &upper_copy);
+                lstr_init(&upper_copy);
+                rc = lstr_reserve(p->alloc, &upper_copy, raw_len);
                 if (rc != LSTR_OK)
                 {
                     rc = fail(p, IRXPARS_NOMEM);
                     break;
                 }
-                memcpy(upper_copy.pstr, raw_src, raw_len);
-                upper_bytes(upper_copy.pstr, raw_len);
+                memcpy(upper_copy.data, raw_src, raw_len);
+                upper_bytes(upper_copy.data, raw_len);
                 upper_copy.len = raw_len;
-                use_src = upper_copy.pstr;
+                use_src = upper_copy.data;
                 use_len = upper_copy.len;
             }
             else
@@ -3662,14 +3662,14 @@ static int kw_parse(struct irx_parser *p)
         }
         else
         {
-            if (upper_copy.pstr != NULL)
+            if (upper_copy.data != NULL)
             {
-                use_src = upper_copy.pstr;
+                use_src = upper_copy.data;
                 use_len = upper_copy.len;
             }
             else
             {
-                use_src = source_str.pstr;
+                use_src = source_str.data;
                 use_len = source_str.len;
             }
         }
@@ -3681,8 +3681,8 @@ static int kw_parse(struct irx_parser *p)
         }
     } while (hit_comma);
 
-    Lfree(p->alloc, &source_str);
-    Lfree(p->alloc, &upper_copy);
+    lstr_free(p->alloc, &source_str);
+    lstr_free(p->alloc, &upper_copy);
     return rc;
 }
 
@@ -3724,7 +3724,7 @@ static int kw_trace(struct irx_parser *p)
     /* Form 2: VALUE — context-sensitive keyword followed by expression. */
     if (sym_matches(t, "VALUE"))
     {
-        Lstr expr_result;
+        lstr_t expr_result;
         char new_letter = '\0';
         int new_toggle = 0;
         int rc;
@@ -3737,21 +3737,21 @@ static int kw_trace(struct irx_parser *p)
             return fail(p, IRXPARS_SYNTAX);
         }
 
-        Lzeroinit(&expr_result);
+        lstr_init(&expr_result);
         rc = irx_pars_eval_expr(p, &expr_result);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &expr_result);
+            lstr_free(p->alloc, &expr_result);
             return rc;
         }
 
         if (parse_trace_option(p, &expr_result, &new_letter, &new_toggle) != 0)
         {
-            Lfree(p->alloc, &expr_result);
+            lstr_free(p->alloc, &expr_result);
             skip_to_clause_end(p);
             return IRXPARS_SYNTAX;
         }
-        Lfree(p->alloc, &expr_result);
+        lstr_free(p->alloc, &expr_result);
 
         if (wk != NULL)
         {
@@ -3786,12 +3786,12 @@ static int kw_trace(struct irx_parser *p)
      * Token text is taken directly as the option string (not evaluated
      * as a variable). 'trace I' and 'trace ''I''' are equivalent. */
     {
-        Lstr opt;
+        lstr_t opt;
         char new_letter = '\0';
         int new_toggle = 0;
         int rc;
 
-        Lzeroinit(&opt);
+        lstr_init(&opt);
         rc = lstr_set_bytes(p->alloc, &opt,
                             (const char *)t->tok_text, t->tok_length);
         if (rc != LSTR_OK)
@@ -3802,11 +3802,11 @@ static int kw_trace(struct irx_parser *p)
 
         if (parse_trace_option(p, &opt, &new_letter, &new_toggle) != 0)
         {
-            Lfree(p->alloc, &opt);
+            lstr_free(p->alloc, &opt);
             skip_to_clause_end(p);
             return IRXPARS_SYNTAX;
         }
-        Lfree(p->alloc, &opt);
+        lstr_free(p->alloc, &opt);
 
         if (wk != NULL)
         {
@@ -3867,7 +3867,7 @@ static int kw_address(struct irx_parser *p)
      * String-Form below. */
     if (sym_matches(t, "VALUE"))
     {
-        Lstr expr_result;
+        lstr_t expr_result;
         int rc;
 
         advance_tok(p);
@@ -3878,21 +3878,21 @@ static int kw_address(struct irx_parser *p)
             return fail(p, IRXPARS_SYNTAX);
         }
 
-        Lzeroinit(&expr_result);
+        lstr_init(&expr_result);
         rc = irx_pars_eval_expr(p, &expr_result);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &expr_result);
+            lstr_free(p->alloc, &expr_result);
             return rc;
         }
 
         if (wk != NULL)
         {
             store_address(wk->wkbi_address,
-                          (const char *)expr_result.pstr,
+                          (const char *)expr_result.data,
                           (int)expr_result.len);
         }
-        Lfree(p->alloc, &expr_result);
+        lstr_free(p->alloc, &expr_result);
         skip_to_clause_end(p);
         return IRXPARS_OK;
     }
@@ -3912,11 +3912,11 @@ static int kw_address(struct irx_parser *p)
 
         if (tnext != NULL && !tok_ends_clause(tnext))
         {
-            Lstr cmd;
+            lstr_t cmd;
             int rc;
 
             advance_tok(p); /* consume env name */
-            Lzeroinit(&cmd);
+            lstr_init(&cmd);
             rc = irx_pars_eval_expr(p, &cmd);
             if (rc == IRXPARS_OK)
             {
@@ -3924,7 +3924,7 @@ static int kw_address(struct irx_parser *p)
                          ? command_failed(p, &cmd, line)
                          : fail(p, IRXPARS_SYNTAX);
             }
-            Lfree(p->alloc, &cmd);
+            lstr_free(p->alloc, &cmd);
             return rc;
         }
 
@@ -4015,15 +4015,15 @@ static const struct irx_keyword *find_keyword(const unsigned char *name,
 /*  Forward declarations                                              */
 /* ------------------------------------------------------------------ */
 
-static int parse_or(struct irx_parser *p, PLstr out);
-static int parse_and(struct irx_parser *p, PLstr out);
-static int parse_comparison(struct irx_parser *p, PLstr out);
-static int parse_concat(struct irx_parser *p, PLstr out);
-static int parse_add(struct irx_parser *p, PLstr out);
-static int parse_mul(struct irx_parser *p, PLstr out);
-static int parse_power(struct irx_parser *p, PLstr out);
-static int parse_prefix(struct irx_parser *p, PLstr out);
-static int parse_primary(struct irx_parser *p, PLstr out);
+static int parse_or(struct irx_parser *p, lstr_t *out);
+static int parse_and(struct irx_parser *p, lstr_t *out);
+static int parse_comparison(struct irx_parser *p, lstr_t *out);
+static int parse_concat(struct irx_parser *p, lstr_t *out);
+static int parse_add(struct irx_parser *p, lstr_t *out);
+static int parse_mul(struct irx_parser *p, lstr_t *out);
+static int parse_power(struct irx_parser *p, lstr_t *out);
+static int parse_prefix(struct irx_parser *p, lstr_t *out);
+static int parse_primary(struct irx_parser *p, lstr_t *out);
 
 /* ------------------------------------------------------------------ */
 /*  Expression nesting (#294)                                         */
@@ -4080,7 +4080,7 @@ static void nest_leave(struct irx_parser *p, int cost)
 /* The right operand of a binary operator: the operator stays pending
  * on the evaluation stack while it is evaluated. */
 static int parse_operand(struct irx_parser *p,
-                         int (*level)(struct irx_parser *, PLstr), PLstr out)
+                         int (*level)(struct irx_parser *, lstr_t *), lstr_t *out)
 {
     int rc = nest_enter(p, IRX_NEST_COST_OPERATOR);
     if (rc != IRXPARS_OK)
@@ -4101,15 +4101,15 @@ static int parse_operand(struct irx_parser *p,
 
 static int resolve_compound_name(struct irx_parser *p,
                                  const struct irx_token *t,
-                                 PLstr out)
+                                 lstr_t *out)
 {
-    Lstr part;
+    lstr_t part;
     const char *src = t->tok_text;
     int len = (int)t->tok_length;
     int start, i;
     int first_dot = -1;
 
-    Lzeroinit(&part);
+    lstr_init(&part);
 
     for (i = 0; i < len; i++)
     {
@@ -4130,7 +4130,7 @@ static int resolve_compound_name(struct irx_parser *p,
     {
         return fail(p, IRXPARS_NOMEM);
     }
-    upper_bytes(out->pstr, out->len);
+    upper_bytes(out->data, out->len);
 
     /* Walk each tail part. */
     start = first_dot + 1;
@@ -4145,28 +4145,28 @@ static int resolve_compound_name(struct irx_parser *p,
         /* Empty tail segment (e.g. "a..b"): treat as literal empty. */
         if (end > start)
         {
-            Lstr key, value;
+            lstr_t key, value;
             int has_value = 0;
             int rc;
-            Lzeroinit(&key);
-            Lzeroinit(&value);
+            lstr_init(&key);
+            lstr_init(&value);
 
             rc = lstr_set_bytes(p->alloc, &key, src + start,
                                 (size_t)(end - start));
             if (rc != LSTR_OK)
             {
-                Lfree(p->alloc, &key);
+                lstr_free(p->alloc, &key);
                 return fail(p, IRXPARS_NOMEM);
             }
-            upper_bytes(key.pstr, key.len);
+            upper_bytes(key.data, key.len);
 
             /* Numeric tail parts are used as-is (per SC28-1883-0). A
              * tail that is itself a valid symbol gets resolved via
              * the variable pool. */
-            if (isalpha(key.pstr[0]) || key.pstr[0] == '_' ||
-                key.pstr[0] == '@' || key.pstr[0] == '#' ||
-                key.pstr[0] == '$' || key.pstr[0] == '?' ||
-                key.pstr[0] == '!')
+            if (isalpha(key.data[0]) || key.data[0] == '_' ||
+                key.data[0] == '@' || key.data[0] == '#' ||
+                key.data[0] == '$' || key.data[0] == '?' ||
+                key.data[0] == '!')
             {
                 rc = vpool_get(p->vpool, &key, &value);
                 if (rc == VPOOL_OK)
@@ -4177,25 +4177,25 @@ static int resolve_compound_name(struct irx_parser *p,
 
             if (has_value)
             {
-                if (Lstrcat(p->alloc, out, &value) != LSTR_OK)
+                if (lstr_append(p->alloc, out, &value) != LSTR_OK)
                 {
-                    Lfree(p->alloc, &key);
-                    Lfree(p->alloc, &value);
+                    lstr_free(p->alloc, &key);
+                    lstr_free(p->alloc, &value);
                     return fail(p, IRXPARS_NOMEM);
                 }
             }
             else
             {
                 /* Uninitialised tail symbol - use its literal name. */
-                if (Lstrcat(p->alloc, out, &key) != LSTR_OK)
+                if (lstr_append(p->alloc, out, &key) != LSTR_OK)
                 {
-                    Lfree(p->alloc, &key);
-                    Lfree(p->alloc, &value);
+                    lstr_free(p->alloc, &key);
+                    lstr_free(p->alloc, &value);
                     return fail(p, IRXPARS_NOMEM);
                 }
             }
-            Lfree(p->alloc, &key);
-            Lfree(p->alloc, &value);
+            lstr_free(p->alloc, &key);
+            lstr_free(p->alloc, &value);
         }
 
         if (end >= len)
@@ -4203,7 +4203,7 @@ static int resolve_compound_name(struct irx_parser *p,
             break;
         }
         /* Consume the separator dot into the derived name. */
-        if (Lcat(p->alloc, out, ".") != LSTR_OK)
+        if (lstr_append_cstr(p->alloc, out, ".") != LSTR_OK)
         {
             return fail(p, IRXPARS_NOMEM);
         }
@@ -4218,19 +4218,19 @@ static int resolve_compound_name(struct irx_parser *p,
  * upper-case name as per REXX NOVALUE semantics (not an error here -
  * TRAP handling belongs to a later WP). */
 static int lookup_variable(struct irx_parser *p,
-                           const struct irx_token *t, PLstr out)
+                           const struct irx_token *t, lstr_t *out)
 {
-    Lstr name;
+    lstr_t name;
     int rc;
 
-    Lzeroinit(&name);
+    lstr_init(&name);
 
     if (t->tok_flags & TOKF_COMPOUND)
     {
         rc = resolve_compound_name(p, t, &name);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &name);
+            lstr_free(p->alloc, &name);
             return rc;
         }
     }
@@ -4246,14 +4246,14 @@ static int lookup_variable(struct irx_parser *p,
     if (rc != VPOOL_OK)
     {
         /* NOVALUE - use the derived upper-case name as the value. */
-        if (Lstrcpy(p->alloc, out, &name) != LSTR_OK)
+        if (lstr_copy(p->alloc, out, &name) != LSTR_OK)
         {
-            Lfree(p->alloc, &name);
+            lstr_free(p->alloc, &name);
             return fail(p, IRXPARS_NOMEM);
         }
     }
 
-    Lfree(p->alloc, &name);
+    lstr_free(p->alloc, &name);
     return IRXPARS_OK;
 }
 
@@ -4268,34 +4268,34 @@ static int lookup_variable(struct irx_parser *p,
 /* The argument arrays live on the heap, not in the frame: this frame
  * is on the C stack once per nested call, and IRX_EXPR_NEST_MAX of
  * them have to fit IRXEXEC's 64 KB stack (#294). */
-#define FCALL_ARGS_SIZE ((size_t)IRX_MAX_ARGS * (sizeof(Lstr) + sizeof(PLstr)))
+#define FCALL_ARGS_SIZE ((size_t)IRX_MAX_ARGS * (sizeof(lstr_t) + sizeof(lstr_t *)))
 
 static int parse_function_call(struct irx_parser *p,
                                const struct irx_token *name_tok,
-                               PLstr out)
+                               lstr_t *out)
 {
     int argc = 0;
     int i;
     int rc = nest_enter(p, IRX_NEST_COST_GROUP);
-    Lstr upname;
+    lstr_t upname;
 
     if (rc != IRXPARS_OK)
     {
         return rc;
     }
-    Lstr *argvals = (Lstr *)p->alloc->alloc(FCALL_ARGS_SIZE, p->alloc->ctx);
+    lstr_t *argvals = (lstr_t *)p->alloc->alloc(FCALL_ARGS_SIZE, p->alloc->ctx);
     if (argvals == NULL)
     {
         nest_leave(p, IRX_NEST_COST_GROUP);
         return fail(p, IRXPARS_NOMEM);
     }
-    PLstr *argptrs = (PLstr *)(argvals + IRX_MAX_ARGS);
+    lstr_t **argptrs = (lstr_t **)(argvals + IRX_MAX_ARGS);
     for (i = 0; i < IRX_MAX_ARGS; i++)
     {
-        Lzeroinit(&argvals[i]);
+        lstr_init(&argvals[i]);
         argptrs[i] = &argvals[i];
     }
-    Lzeroinit(&upname);
+    lstr_init(&upname);
 
     /* Consume '(' */
     advance_tok(p);
@@ -4314,8 +4314,8 @@ static int parse_function_call(struct irx_parser *p,
                 goto done;
             }
             /* Omitted argument: a comma or closing paren in a slot
-             * where an expression is expected yields an empty Lstr.
-             * argvals[argc] is already Lzeroinit so argc++ is enough. */
+             * where an expression is expected yields an empty lstr_t.
+             * argvals[argc] is already lstr_init so argc++ is enough. */
             const struct irx_token *slot_tok = cur_tok(p);
             if (slot_tok != NULL &&
                 (slot_tok->tok_type == TOK_COMMA ||
@@ -4355,17 +4355,17 @@ static int parse_function_call(struct irx_parser *p,
         goto done;
     }
 
-    rc = bif_dispatch(p, upname.pstr, upname.len, argptrs, argc, out);
+    rc = bif_dispatch(p, upname.data, upname.len, argptrs, argc, out);
     if (rc == -1)
     {
         rc = fail(p, IRXPARS_BADFUNC);
     }
 
 done:
-    Lfree(p->alloc, &upname);
+    lstr_free(p->alloc, &upname);
     for (i = 0; i < argc; i++)
     {
-        Lfree(p->alloc, &argvals[i]);
+        lstr_free(p->alloc, &argvals[i]);
     }
     p->alloc->dealloc(argvals, FCALL_ARGS_SIZE, p->alloc->ctx);
     nest_leave(p, IRX_NEST_COST_GROUP);
@@ -4376,7 +4376,7 @@ done:
 /*  parse_primary: literal, variable, function call, (expression)     */
 /* ------------------------------------------------------------------ */
 
-static int parse_primary(struct irx_parser *p, PLstr out)
+static int parse_primary(struct irx_parser *p, lstr_t *out)
 {
     const struct irx_token *t;
     int rc;
@@ -4416,7 +4416,7 @@ static int parse_primary(struct irx_parser *p, PLstr out)
     {
         /* Hex/bin decoding is not required by WP-13 acceptance; we  */
         /* store the raw string body for now. A later WP will decode */
-        /* to bytes via Lx2c / Lb2x.                                  */
+        /* to bytes via lstr_x2c / lstr_b2x.                          */
         if (lstr_set_bytes(p->alloc, out, t->tok_text, t->tok_length) != LSTR_OK)
         {
             return fail(p, IRXPARS_NOMEM);
@@ -4481,7 +4481,7 @@ static int parse_primary(struct irx_parser *p, PLstr out)
 /*  parse_prefix: unary \ + -                                         */
 /* ------------------------------------------------------------------ */
 
-static int parse_prefix(struct irx_parser *p, PLstr out)
+static int parse_prefix(struct irx_parser *p, lstr_t *out)
 {
     const struct irx_token *t = cur_tok(p);
     int negate = 0;
@@ -4570,7 +4570,7 @@ static int next_is_power(struct irx_parser *p)
            tok_is_op_char(t1, TOK_OPERATOR, '*');
 }
 
-static int parse_power(struct irx_parser *p, PLstr out)
+static int parse_power(struct irx_parser *p, lstr_t *out)
 {
     int rc = parse_prefix(p, out);
     if (rc != IRXPARS_OK)
@@ -4580,9 +4580,9 @@ static int parse_power(struct irx_parser *p, PLstr out)
 
     while (next_is_power(p))
     {
-        Lstr rhs;
+        lstr_t rhs;
         int arc;
-        Lzeroinit(&rhs);
+        lstr_init(&rhs);
 
         advance_tok(p); /* first  * */
         advance_tok(p); /* second * */
@@ -4590,12 +4590,12 @@ static int parse_power(struct irx_parser *p, PLstr out)
         rc = parse_operand(p, parse_prefix, &rhs);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &rhs);
+            lstr_free(p->alloc, &rhs);
             return rc;
         }
 
         arc = irx_arith_op(p->envblock, out, &rhs, ARITH_POWER, out);
-        Lfree(p->alloc, &rhs);
+        lstr_free(p->alloc, &rhs);
         if (arc != IRXPARS_OK)
         {
             return fail(p, arc);
@@ -4608,7 +4608,7 @@ static int parse_power(struct irx_parser *p, PLstr out)
 /*  parse_mul: * / // %                                               */
 /* ------------------------------------------------------------------ */
 
-static int parse_mul(struct irx_parser *p, PLstr out)
+static int parse_mul(struct irx_parser *p, lstr_t *out)
 {
     int rc = parse_power(p, out);
     if (rc != IRXPARS_OK)
@@ -4660,14 +4660,14 @@ static int parse_mul(struct irx_parser *p, PLstr out)
         }
 
         {
-            Lstr rhs2;
+            lstr_t rhs2;
             int arc;
             enum irx_arith_opcode aop;
-            Lzeroinit(&rhs2);
+            lstr_init(&rhs2);
             rc = parse_operand(p, parse_power, &rhs2);
             if (rc != IRXPARS_OK)
             {
-                Lfree(p->alloc, &rhs2);
+                lstr_free(p->alloc, &rhs2);
                 return rc;
             }
             switch (op)
@@ -4685,11 +4685,11 @@ static int parse_mul(struct irx_parser *p, PLstr out)
                     aop = ARITH_INTDIV;
                     break;
                 default:
-                    Lfree(p->alloc, &rhs2);
+                    lstr_free(p->alloc, &rhs2);
                     return fail(p, IRXPARS_SYNTAX);
             }
             arc = irx_arith_op(p->envblock, out, &rhs2, aop, out);
-            Lfree(p->alloc, &rhs2);
+            lstr_free(p->alloc, &rhs2);
             if (arc != IRXPARS_OK)
             {
                 return fail(p, arc);
@@ -4703,7 +4703,7 @@ static int parse_mul(struct irx_parser *p, PLstr out)
 /*  parse_add: + -                                                    */
 /* ------------------------------------------------------------------ */
 
-static int parse_add(struct irx_parser *p, PLstr out)
+static int parse_add(struct irx_parser *p, lstr_t *out)
 {
     int rc = parse_mul(p, out);
     if (rc != IRXPARS_OK)
@@ -4715,7 +4715,7 @@ static int parse_add(struct irx_parser *p, PLstr out)
     {
         const struct irx_token *t = cur_tok(p);
         char op;
-        Lstr rhs;
+        lstr_t rhs;
         int arc;
         enum irx_arith_opcode aop;
 
@@ -4734,17 +4734,17 @@ static int parse_add(struct irx_parser *p, PLstr out)
 
         advance_tok(p);
 
-        Lzeroinit(&rhs);
+        lstr_init(&rhs);
         rc = parse_operand(p, parse_mul, &rhs);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &rhs);
+            lstr_free(p->alloc, &rhs);
             return rc;
         }
 
         aop = (op == '+') ? ARITH_ADD : ARITH_SUB;
         arc = irx_arith_op(p->envblock, out, &rhs, aop, out);
-        Lfree(p->alloc, &rhs);
+        lstr_free(p->alloc, &rhs);
         if (arc != IRXPARS_OK)
         {
             return fail(p, arc);
@@ -4777,7 +4777,7 @@ static int tok_starts_term(const struct irx_token *t)
     }
 }
 
-static int parse_concat(struct irx_parser *p, PLstr out)
+static int parse_concat(struct irx_parser *p, lstr_t *out)
 {
     int rc = parse_add(p, out);
     if (rc != IRXPARS_OK)
@@ -4792,7 +4792,7 @@ static int parse_concat(struct irx_parser *p, PLstr out)
         const struct irx_token *prev;
         int explicit_concat = 0;
         int blank_concat = 0;
-        Lstr rhs;
+        lstr_t rhs;
 
         if (tok_is_op_char(t0, TOK_LOGICAL, '|') &&
             tok_is_op_char(t1, TOK_LOGICAL, '|'))
@@ -4836,28 +4836,28 @@ static int parse_concat(struct irx_parser *p, PLstr out)
             advance_tok(p);
         }
 
-        Lzeroinit(&rhs);
+        lstr_init(&rhs);
         rc = parse_operand(p, parse_add, &rhs);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &rhs);
+            lstr_free(p->alloc, &rhs);
             return rc;
         }
 
         if (blank_concat)
         {
-            if (Lcat(p->alloc, out, " ") != LSTR_OK)
+            if (lstr_append_cstr(p->alloc, out, " ") != LSTR_OK)
             {
-                Lfree(p->alloc, &rhs);
+                lstr_free(p->alloc, &rhs);
                 return fail(p, IRXPARS_NOMEM);
             }
         }
-        if (Lstrcat(p->alloc, out, &rhs) != LSTR_OK)
+        if (lstr_append(p->alloc, out, &rhs) != LSTR_OK)
         {
-            Lfree(p->alloc, &rhs);
+            lstr_free(p->alloc, &rhs);
             return fail(p, IRXPARS_NOMEM);
         }
-        Lfree(p->alloc, &rhs);
+        lstr_free(p->alloc, &rhs);
     }
     return IRXPARS_OK;
 }
@@ -4968,7 +4968,7 @@ static int match_comparison(struct irx_parser *p, int *out_op)
     return 0;
 }
 
-static int parse_comparison(struct irx_parser *p, PLstr out)
+static int parse_comparison(struct irx_parser *p, lstr_t *out)
 {
     int rc = parse_concat(p, out);
     if (rc != IRXPARS_OK)
@@ -4977,7 +4977,7 @@ static int parse_comparison(struct irx_parser *p, PLstr out)
     }
 
     int op;
-    Lstr rhs;
+    lstr_t rhs;
     int c, result;
 
     if (!match_comparison(p, &op))
@@ -4985,11 +4985,11 @@ static int parse_comparison(struct irx_parser *p, PLstr out)
         return IRXPARS_OK;
     }
 
-    Lzeroinit(&rhs);
+    lstr_init(&rhs);
     rc = parse_operand(p, parse_concat, &rhs);
     if (rc != IRXPARS_OK)
     {
-        Lfree(p->alloc, &rhs);
+        lstr_free(p->alloc, &rhs);
         return rc;
     }
 
@@ -5001,7 +5001,7 @@ static int parse_comparison(struct irx_parser *p, PLstr out)
     {
         c = compare_normal(p->envblock, out, &rhs);
     }
-    Lfree(p->alloc, &rhs);
+    lstr_free(p->alloc, &rhs);
 
     switch (op)
     {
@@ -5046,7 +5046,7 @@ static int parse_comparison(struct irx_parser *p, PLstr out)
 /*  parse_or : | &&                                                   */
 /* ------------------------------------------------------------------ */
 
-static int as_bool(PLstr s, int *out)
+static int as_bool(lstr_t *s, int *out)
 {
     long v;
     if (!irx_lstr_to_long(s, &v))
@@ -5061,7 +5061,7 @@ static int as_bool(PLstr s, int *out)
     return 1;
 }
 
-static int parse_and(struct irx_parser *p, PLstr out)
+static int parse_and(struct irx_parser *p, lstr_t *out)
 {
     int rc = parse_comparison(p, out);
     if (rc != IRXPARS_OK)
@@ -5073,7 +5073,7 @@ static int parse_and(struct irx_parser *p, PLstr out)
     {
         const struct irx_token *t0 = peek_tok(p, 0);
         const struct irx_token *t1 = peek_tok(p, 1);
-        Lstr rhs;
+        lstr_t rhs;
         int a, b;
 
         /* `&&` is XOR at the parse_or level, so we require the next
@@ -5089,20 +5089,20 @@ static int parse_and(struct irx_parser *p, PLstr out)
 
         advance_tok(p);
 
-        Lzeroinit(&rhs);
+        lstr_init(&rhs);
         rc = parse_operand(p, parse_comparison, &rhs);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &rhs);
+            lstr_free(p->alloc, &rhs);
             return rc;
         }
 
         if (!as_bool(out, &a) || !as_bool(&rhs, &b))
         {
-            Lfree(p->alloc, &rhs);
+            lstr_free(p->alloc, &rhs);
             return fail(p, IRXPARS_SYNTAX);
         }
-        Lfree(p->alloc, &rhs);
+        lstr_free(p->alloc, &rhs);
 
         if (long_to_lstr(p->alloc, out, (long)(a && b)) != LSTR_OK)
         {
@@ -5112,7 +5112,7 @@ static int parse_and(struct irx_parser *p, PLstr out)
     return IRXPARS_OK;
 }
 
-static int parse_or(struct irx_parser *p, PLstr out)
+static int parse_or(struct irx_parser *p, lstr_t *out)
 {
     int rc = parse_and(p, out);
     if (rc != IRXPARS_OK)
@@ -5126,7 +5126,7 @@ static int parse_or(struct irx_parser *p, PLstr out)
         const struct irx_token *t1 = peek_tok(p, 1);
         int is_or = 0;
         int is_xor = 0;
-        Lstr rhs;
+        lstr_t rhs;
         int a, b, r;
 
         if (tok_is_op_char(t0, TOK_LOGICAL, '|') &&
@@ -5155,20 +5155,20 @@ static int parse_or(struct irx_parser *p, PLstr out)
         }
         (void)is_or;
 
-        Lzeroinit(&rhs);
+        lstr_init(&rhs);
         rc = parse_operand(p, parse_and, &rhs);
         if (rc != IRXPARS_OK)
         {
-            Lfree(p->alloc, &rhs);
+            lstr_free(p->alloc, &rhs);
             return rc;
         }
 
         if (!as_bool(out, &a) || !as_bool(&rhs, &b))
         {
-            Lfree(p->alloc, &rhs);
+            lstr_free(p->alloc, &rhs);
             return fail(p, IRXPARS_SYNTAX);
         }
-        Lfree(p->alloc, &rhs);
+        lstr_free(p->alloc, &rhs);
 
         r = is_xor ? (a ^ b) : (a | b);
         if (long_to_lstr(p->alloc, out, (long)r) != LSTR_OK)
@@ -5190,11 +5190,11 @@ static int parse_or(struct irx_parser *p, PLstr out)
 static int exec_assignment(struct irx_parser *p)
 {
     const struct irx_token *name_tok = cur_tok(p);
-    Lstr name, value;
+    lstr_t name, value;
     int rc;
 
-    Lzeroinit(&name);
-    Lzeroinit(&value);
+    lstr_init(&name);
+    lstr_init(&value);
 
     if (name_tok->tok_flags & TOKF_COMPOUND)
     {
@@ -5231,8 +5231,8 @@ static int exec_assignment(struct irx_parser *p)
     rc = IRXPARS_OK;
 
 done:
-    Lfree(p->alloc, &name);
-    Lfree(p->alloc, &value);
+    lstr_free(p->alloc, &name);
+    lstr_free(p->alloc, &value);
     return rc;
 }
 
@@ -5264,10 +5264,10 @@ static int is_unimplemented_instruction(const struct irx_token *t)
 static int exec_command(struct irx_parser *p)
 {
     const struct irx_token *t0 = cur_tok(p);
-    Lstr tmp;
+    lstr_t tmp;
     int rc;
 
-    Lzeroinit(&tmp);
+    lstr_init(&tmp);
     rc = irx_pars_eval_expr(p, &tmp);
     /* Text left over after the expression is for the next clause, which
      * reports it. */
@@ -5276,7 +5276,7 @@ static int exec_command(struct irx_parser *p)
     {
         rc = command_failed(p, &tmp, t0->tok_line);
     }
-    Lfree(p->alloc, &tmp);
+    lstr_free(p->alloc, &tmp);
     return rc;
 }
 
@@ -5301,12 +5301,12 @@ static int is_upper_name(const struct irx_token *t)
 /* Translate the variable `t` names; one without a value is left alone. */
 static int upper_variable(struct irx_parser *p, const struct irx_token *t)
 {
-    Lstr name;
-    Lstr value;
+    lstr_t name;
+    lstr_t value;
     int rc = IRXPARS_OK;
 
-    Lzeroinit(&name);
-    Lzeroinit(&value);
+    lstr_init(&name);
+    lstr_init(&value);
 
     if (t->tok_flags & TOKF_COMPOUND)
     {
@@ -5319,15 +5319,15 @@ static int upper_variable(struct irx_parser *p, const struct irx_token *t)
 
     if (rc == IRXPARS_OK && vpool_get(p->vpool, &name, &value) == VPOOL_OK)
     {
-        upper_bytes(value.pstr, value.len);
+        upper_bytes(value.data, value.len);
         if (vpool_set(p->vpool, &name, &value) != VPOOL_OK)
         {
             rc = fail(p, IRXPARS_NOMEM);
         }
     }
 
-    Lfree(p->alloc, &name);
-    Lfree(p->alloc, &value);
+    lstr_free(p->alloc, &name);
+    lstr_free(p->alloc, &value);
     return rc;
 }
 
@@ -5375,10 +5375,10 @@ static int kw_push(struct irx_parser *p)
 {
     if (!tok_ends_clause(cur_tok(p)))
     {
-        Lstr line;
-        Lzeroinit(&line);
+        lstr_t line;
+        lstr_init(&line);
         int rc = irx_pars_eval_expr(p, &line);
-        Lfree(p->alloc, &line);
+        lstr_free(p->alloc, &line);
         if (rc != IRXPARS_OK)
         {
             return rc;
@@ -5498,7 +5498,7 @@ static int exec_clause(struct irx_parser *p)
          * at tokenize time can be instruction keywords; all others skip
          * directly to Rule 4 without a heap allocation.  tok_upper is
          * always non-NULL for TOKF_KEYWORD symbols (guaranteed by upbuf
-         * machinery in irx#tokn.c), so find_keyword needs no Lstr alloc. */
+         * machinery in irx#tokn.c), so find_keyword needs no lstr_t alloc. */
         if (t0->tok_flags & TOKF_KEYWORD)
         {
             const struct irx_keyword *kw =
@@ -5554,7 +5554,7 @@ int irx_pars_init(struct irx_parser *p,
     p->vpool = vpool;
     p->alloc = alloc;
     p->envblock = envblock;
-    Lzeroinit(&p->result);
+    lstr_init(&p->result);
     p->error_code = IRXPARS_OK;
     p->error_line = 0;
 
@@ -5575,7 +5575,7 @@ void irx_pars_cleanup(struct irx_parser *p)
     }
     leave_all_routines(p);
     irx_ctrl_cleanup(p);
-    Lfree(p->alloc, &p->result);
+    lstr_free(p->alloc, &p->result);
 
     /* Free call_args if any remain (WP-17). */
     if (p->alloc != NULL && p->call_args != NULL)
@@ -5583,10 +5583,10 @@ void irx_pars_cleanup(struct irx_parser *p)
         int i;
         for (i = 0; i < p->call_argc; i++)
         {
-            Lfree(p->alloc, &p->call_args[i]);
+            lstr_free(p->alloc, &p->call_args[i]);
         }
         p->alloc->dealloc(p->call_args,
-                          (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+                          (size_t)IRX_MAX_ARGS * sizeof(lstr_t),
                           p->alloc->ctx);
         p->call_args = NULL;
     }
@@ -5599,7 +5599,7 @@ void irx_pars_cleanup(struct irx_parser *p)
     }
 }
 
-int irx_pars_eval_expr(struct irx_parser *p, PLstr out)
+int irx_pars_eval_expr(struct irx_parser *p, lstr_t *out)
 {
     if (p == NULL || out == NULL)
     {

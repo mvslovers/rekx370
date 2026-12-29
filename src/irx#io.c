@@ -37,7 +37,7 @@
 #include "irxfunc.h"
 #include "irxio.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 #ifdef __MVS__
 
@@ -192,12 +192,12 @@ static int io_put(struct io_state *st, const char *p, int n)
 }
 
 /* A line longer than a record continues in the next one. */
-static int io_write(struct io_state *st, PLstr data)
+static int io_write(struct io_state *st, lstr_t *data)
 {
-    const char *p = (data != NULL && data->pstr != NULL)
-                        ? (const char *)data->pstr
+    const char *p = (data != NULL && data->data != NULL)
+                        ? (const char *)data->data
                         : "";
-    int len = (data != NULL && data->pstr != NULL) ? (int)data->len : 0;
+    int len = (data != NULL && data->data != NULL) ? (int)data->len : 0;
     int pos = 0;
 
     do
@@ -216,7 +216,7 @@ static int io_write(struct io_state *st, PLstr data)
     return 0;
 }
 
-int irxinout(int function, PLstr data, struct envblock *envblock)
+int irxinout(int function, lstr_t *data, struct envblock *envblock)
 {
     void **slot = io_state_slot(envblock);
 
@@ -266,7 +266,7 @@ int irxinout(int function, PLstr data, struct envblock *envblock)
 
 #else /* !__MVS__ */
 
-int irxinout_host(int function, PLstr data, struct envblock *envblock)
+int irxinout_host(int function, lstr_t *data, struct envblock *envblock)
 {
     (void)envblock;
 
@@ -275,9 +275,9 @@ int irxinout_host(int function, PLstr data, struct envblock *envblock)
         case RXFWRITE:
         case RXFWRITERR:
         case RXFTWRITE:
-            if (data != NULL && data->pstr != NULL && data->len > 0)
+            if (data != NULL && data->data != NULL && data->len > 0)
             {
-                fwrite(data->pstr, 1, (size_t)data->len, stdout);
+                fwrite(data->data, 1, (size_t)data->len, stdout);
             }
             fputc('\n', stdout);
             return 0;

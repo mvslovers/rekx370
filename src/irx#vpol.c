@@ -18,8 +18,8 @@
 #include <string.h>
 
 #include "irxvpool.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 /* ------------------------------------------------------------------ */
 /*  Capacity management                                               */
@@ -82,8 +82,8 @@ static void vp_free_raw(struct lstr_alloc *a, void *ptr, size_t size)
 static void vp_entry_init(struct vpool_entry *e)
 {
     e->next = NULL;
-    Lzeroinit(&e->name);
-    Lzeroinit(&e->value);
+    lstr_init(&e->name);
+    lstr_init(&e->value);
     e->flags = 0;
     e->exposed_ref = NULL;
     e->type_cache = 0;
@@ -107,8 +107,8 @@ static void vp_entry_free(struct lstr_alloc *a, struct vpool_entry *e)
     {
         return;
     }
-    Lfree(a, &e->name);
-    Lfree(a, &e->value);
+    lstr_free(a, &e->name);
+    lstr_free(a, &e->value);
     vp_free_raw(a, e, sizeof(struct vpool_entry));
 }
 
@@ -169,10 +169,10 @@ static void vp_free_exposed_stems(struct irx_vpool *pool)
     }
     for (i = 0; i < pool->exposed_stem_count; i++)
     {
-        Lfree(pool->alloc, &pool->exposed_stems[i]);
+        lstr_free(pool->alloc, &pool->exposed_stems[i]);
     }
     vp_free_raw(pool->alloc, pool->exposed_stems,
-                (size_t)pool->exposed_stem_cap * sizeof(Lstr));
+                (size_t)pool->exposed_stem_cap * sizeof(lstr_t));
     pool->exposed_stems = NULL;
     pool->exposed_stem_count = 0;
     pool->exposed_stem_cap = 0;
@@ -218,21 +218,21 @@ void vpool_destroy(struct irx_vpool *pool)
 /*  Bucket helpers                                                    */
 /* ------------------------------------------------------------------ */
 
-static int bucket_index(const struct irx_vpool *pool, const PLstr name)
+static int bucket_index(const struct irx_vpool *pool, const lstr_t *name)
 {
-    unsigned long h = hash_bytes(name->pstr, name->len);
+    unsigned long h = hash_bytes(name->data, name->len);
     return (int)(h % (unsigned long)pool->bucket_count);
 }
 
 static inline struct vpool_entry *find_in_bucket(struct vpool_entry *head,
-                                                 const PLstr name)
+                                                 const lstr_t *name)
 {
     struct vpool_entry *e;
     for (e = head; e != NULL; e = e->next)
     {
         if (e->name.len == name->len &&
             (name->len == 0 ||
-             memcmp(e->name.pstr, name->pstr, name->len) == 0))
+             memcmp(e->name.data, name->data, name->len) == 0))
         {
             return e;
         }
@@ -270,7 +270,7 @@ static int maybe_resize(struct irx_vpool *pool)
         while (e != NULL)
         {
             struct vpool_entry *next = e->next;
-            unsigned long h = hash_bytes(e->name.pstr, e->name.len);
+            unsigned long h = hash_bytes(e->name.data, e->name.len);
             int idx = (int)(h % (unsigned long)new_count);
             e->next = new_buckets[idx];
             new_buckets[idx] = e;
@@ -300,7 +300,7 @@ static int maybe_resize(struct irx_vpool *pool)
 /*  Stem helpers                                                      */
 /* ------------------------------------------------------------------ */
 
-static int name_matches_stem(const PLstr name, const PLstr stem)
+static int name_matches_stem(const lstr_t *name, const lstr_t *stem)
 {
     /* The stem name includes its trailing dot. A compound name
      * "STEM.X" matches "STEM.", and so does the bare default
@@ -309,11 +309,11 @@ static int name_matches_stem(const PLstr name, const PLstr stem)
     {
         return 0;
     }
-    return memcmp(name->pstr, stem->pstr, stem->len) == 0;
+    return memcmp(name->data, stem->data, stem->len) == 0;
 }
 
 static int matches_exposed_stem(const struct irx_vpool *pool,
-                                const PLstr name)
+                                const lstr_t *name)
 {
     int i;
     if (pool->exposed_stem_count == 0)
@@ -332,12 +332,12 @@ static int matches_exposed_stem(const struct irx_vpool *pool,
 
 /* Locate the first dot in `name`. Returns the 0-based offset of the
  * dot, or -1 if there is no dot. */
-static int first_dot(const PLstr name)
+static int first_dot(const lstr_t *name)
 {
     size_t i;
     for (i = 0; i < name->len; i++)
     {
-        if (name->pstr[i] == '.')
+        if (name->data[i] == '.')
         {
             return (int)i;
         }
@@ -404,7 +404,7 @@ static struct vpool_entry *resolve_ref(struct vpool_entry *e)
     return e;
 }
 
-int vpool_set(struct irx_vpool *pool, const PLstr name, const PLstr value)
+int vpool_set(struct irx_vpool *pool, const lstr_t *name, const lstr_t *value)
 {
     int idx;
     struct vpool_entry *e;
@@ -435,7 +435,7 @@ int vpool_set(struct irx_vpool *pool, const PLstr name, const PLstr value)
         {
             return VPOOL_BADARG;
         }
-        rc = Lstrcpy(pool->alloc, &tgt->value, value);
+        rc = lstr_copy(pool->alloc, &tgt->value, value);
         if (rc != LSTR_OK)
         {
             return VPOOL_NOMEM;
@@ -453,13 +453,13 @@ int vpool_set(struct irx_vpool *pool, const PLstr name, const PLstr value)
         return VPOOL_NOMEM;
     }
 
-    rc = Lstrcpy(pool->alloc, &e->name, name);
+    rc = lstr_copy(pool->alloc, &e->name, name);
     if (rc != LSTR_OK)
     {
         vp_entry_free(pool->alloc, e);
         return VPOOL_NOMEM;
     }
-    rc = Lstrcpy(pool->alloc, &e->value, value);
+    rc = lstr_copy(pool->alloc, &e->value, value);
     if (rc != LSTR_OK)
     {
         vp_entry_free(pool->alloc, e);
@@ -469,7 +469,7 @@ int vpool_set(struct irx_vpool *pool, const PLstr name, const PLstr value)
     return link_entry(pool, e);
 }
 
-int vpool_get(struct irx_vpool *pool, const PLstr name, PLstr value)
+int vpool_get(struct irx_vpool *pool, const lstr_t *name, lstr_t *value)
 {
     int idx;
     struct vpool_entry *e;
@@ -494,7 +494,7 @@ int vpool_get(struct irx_vpool *pool, const PLstr name, PLstr value)
         struct vpool_entry *tgt = resolve_ref(e);
         if (tgt != NULL && !(tgt->flags & VPOOL_UNSET))
         {
-            rc = Lstrcpy(pool->alloc, value, &tgt->value);
+            rc = lstr_copy(pool->alloc, value, &tgt->value);
             return (rc == LSTR_OK) ? VPOOL_OK : VPOOL_NOMEM;
         }
     }
@@ -505,13 +505,13 @@ int vpool_get(struct irx_vpool *pool, const PLstr name, PLstr value)
     int dot = first_dot(name);
     if (dot >= 0)
     {
-        Lstr stem_key;
+        lstr_t stem_key;
         int stem_idx;
         struct vpool_entry *stem_e;
 
-        stem_key.pstr = name->pstr;
+        stem_key.data = name->data;
         stem_key.len = (size_t)(dot + 1);
-        stem_key.maxlen = stem_key.len;
+        stem_key.cap = stem_key.len;
 
         /* Don't fall into infinite recursion: only fall back on a
          * true compound, i.e. there is at least one character
@@ -527,7 +527,7 @@ int vpool_get(struct irx_vpool *pool, const PLstr name, PLstr value)
                 struct vpool_entry *tgt = resolve_ref(stem_e);
                 if (tgt != NULL && !(tgt->flags & VPOOL_UNSET))
                 {
-                    rc = Lstrcpy(pool->alloc, value, &tgt->value);
+                    rc = lstr_copy(pool->alloc, value, &tgt->value);
                     return (rc == LSTR_OK) ? VPOOL_OK : VPOOL_NOMEM;
                 }
             }
@@ -537,7 +537,7 @@ int vpool_get(struct irx_vpool *pool, const PLstr name, PLstr value)
     return VPOOL_NOT_FOUND;
 }
 
-int vpool_drop(struct irx_vpool *pool, const PLstr name)
+int vpool_drop(struct irx_vpool *pool, const lstr_t *name)
 {
     int idx;
     struct vpool_entry *e;
@@ -570,7 +570,7 @@ int vpool_drop(struct irx_vpool *pool, const PLstr name)
     return VPOOL_OK;
 }
 
-int vpool_exists(struct irx_vpool *pool, const PLstr name)
+int vpool_exists(struct irx_vpool *pool, const lstr_t *name)
 {
     int idx;
     struct vpool_entry *e;
@@ -604,7 +604,7 @@ int vpool_exists(struct irx_vpool *pool, const PLstr name)
 /*  EXPOSE                                                            */
 /* ------------------------------------------------------------------ */
 
-int vpool_expose_var(struct irx_vpool *pool, const PLstr name)
+int vpool_expose_var(struct irx_vpool *pool, const lstr_t *name)
 {
     struct vpool_entry *parent_e;
     struct vpool_entry *child_e;
@@ -641,7 +641,7 @@ int vpool_expose_var(struct irx_vpool *pool, const PLstr name)
         {
             return VPOOL_NOMEM;
         }
-        rc = Lstrcpy(pool->alloc, &parent_e->name, name);
+        rc = lstr_copy(pool->alloc, &parent_e->name, name);
         if (rc != LSTR_OK)
         {
             vp_entry_free(pool->alloc, parent_e);
@@ -665,7 +665,7 @@ int vpool_expose_var(struct irx_vpool *pool, const PLstr name)
     {
         return VPOOL_NOMEM;
     }
-    rc = Lstrcpy(pool->alloc, &child_e->name, name);
+    rc = lstr_copy(pool->alloc, &child_e->name, name);
     if (rc != LSTR_OK)
     {
         vp_entry_free(pool->alloc, child_e);
@@ -678,7 +678,7 @@ int vpool_expose_var(struct irx_vpool *pool, const PLstr name)
     return link_entry(pool, child_e);
 }
 
-int vpool_expose_stem(struct irx_vpool *pool, const PLstr stem_name)
+int vpool_expose_stem(struct irx_vpool *pool, const lstr_t *stem_name)
 {
     int rc;
 
@@ -697,27 +697,27 @@ int vpool_expose_stem(struct irx_vpool *pool, const PLstr stem_name)
         int new_cap = pool->exposed_stem_cap == 0
                           ? 4
                           : pool->exposed_stem_cap * 2;
-        Lstr *new_arr = (Lstr *)vp_alloc_raw(pool->alloc,
-                                             (size_t)new_cap * sizeof(Lstr));
+        lstr_t *new_arr = (lstr_t *)vp_alloc_raw(pool->alloc,
+                                                 (size_t)new_cap * sizeof(lstr_t));
         if (new_arr == NULL)
         {
             return VPOOL_NOMEM;
         }
-        memset(new_arr, 0, (size_t)new_cap * sizeof(Lstr));
+        memset(new_arr, 0, (size_t)new_cap * sizeof(lstr_t));
         if (pool->exposed_stems != NULL)
         {
             memcpy(new_arr, pool->exposed_stems,
-                   (size_t)pool->exposed_stem_count * sizeof(Lstr));
+                   (size_t)pool->exposed_stem_count * sizeof(lstr_t));
             vp_free_raw(pool->alloc, pool->exposed_stems,
-                        (size_t)pool->exposed_stem_cap * sizeof(Lstr));
+                        (size_t)pool->exposed_stem_cap * sizeof(lstr_t));
         }
         pool->exposed_stems = new_arr;
         pool->exposed_stem_cap = new_cap;
     }
 
-    Lstr *slot = &pool->exposed_stems[pool->exposed_stem_count];
-    Lzeroinit(slot);
-    rc = Lstrcpy(pool->alloc, slot, stem_name);
+    lstr_t *slot = &pool->exposed_stems[pool->exposed_stem_count];
+    lstr_init(slot);
+    rc = lstr_copy(pool->alloc, slot, stem_name);
     if (rc != LSTR_OK)
     {
         return VPOOL_NOMEM;
@@ -742,7 +742,7 @@ void vpool_next_reset(struct irx_vpool *pool)
     pool->next_entry = NULL;
 }
 
-int vpool_next(struct irx_vpool *pool, PLstr name, PLstr value)
+int vpool_next(struct irx_vpool *pool, lstr_t *name, lstr_t *value)
 {
     struct vpool_entry *e;
     struct vpool_entry *tgt;
@@ -796,12 +796,12 @@ int vpool_next(struct irx_vpool *pool, PLstr name, PLstr value)
         return VPOOL_BADARG;
     }
 
-    rc = Lstrcpy(pool->alloc, name, &e->name);
+    rc = lstr_copy(pool->alloc, name, &e->name);
     if (rc != LSTR_OK)
     {
         return VPOOL_NOMEM;
     }
-    rc = Lstrcpy(pool->alloc, value, &tgt->value);
+    rc = lstr_copy(pool->alloc, value, &tgt->value);
     if (rc != LSTR_OK)
     {
         return VPOOL_NOMEM;
@@ -817,9 +817,9 @@ int vpool_next(struct irx_vpool *pool, PLstr name, PLstr value)
 /* ------------------------------------------------------------------ */
 
 int vpool_get_buf(struct irx_vpool *pool, const char *name_data, int name_len,
-                  PLstr value, int32_t *tc_out, int32_t *ic_out)
+                  lstr_t *value, int32_t *tc_out, int32_t *ic_out)
 {
-    Lstr name;
+    lstr_t name;
     int idx;
     int rc;
     struct vpool_entry *e;
@@ -830,9 +830,9 @@ int vpool_get_buf(struct irx_vpool *pool, const char *name_data, int name_len,
         return VPOOL_BADARG;
     }
 
-    name.pstr = (unsigned char *)name_data;
+    name.data = (unsigned char *)name_data;
     name.len = (size_t)name_len;
-    name.maxlen = (size_t)name_len;
+    name.cap = (size_t)name_len;
 
     if (matches_exposed_stem(pool, &name) && pool->parent != NULL)
     {
@@ -848,7 +848,7 @@ int vpool_get_buf(struct irx_vpool *pool, const char *name_data, int name_len,
         tgt = resolve_ref(e);
         if (tgt != NULL && !(tgt->flags & VPOOL_UNSET))
         {
-            rc = Lstrcpy(pool->alloc, value, &tgt->value);
+            rc = lstr_copy(pool->alloc, value, &tgt->value);
             if (rc != LSTR_OK)
             {
                 return VPOOL_NOMEM;
@@ -869,13 +869,13 @@ int vpool_get_buf(struct irx_vpool *pool, const char *name_data, int name_len,
     int dot = first_dot(&name);
     if (dot >= 0 && name.len > (size_t)(dot + 1))
     {
-        Lstr stem_key;
+        lstr_t stem_key;
         int stem_idx;
         struct vpool_entry *stem_e;
 
-        stem_key.pstr = name.pstr;
+        stem_key.data = name.data;
         stem_key.len = (size_t)(dot + 1);
-        stem_key.maxlen = stem_key.len;
+        stem_key.cap = stem_key.len;
 
         stem_idx = bucket_index(pool, &stem_key);
         stem_e = find_in_bucket(pool->buckets[stem_idx], &stem_key);
@@ -884,7 +884,7 @@ int vpool_get_buf(struct irx_vpool *pool, const char *name_data, int name_len,
             tgt = resolve_ref(stem_e);
             if (tgt != NULL && !(tgt->flags & VPOOL_UNSET))
             {
-                rc = Lstrcpy(pool->alloc, value, &tgt->value);
+                rc = lstr_copy(pool->alloc, value, &tgt->value);
                 if (rc != LSTR_OK)
                 {
                     return VPOOL_NOMEM;
@@ -908,9 +908,9 @@ int vpool_get_buf(struct irx_vpool *pool, const char *name_data, int name_len,
 /* Copy an entry's value + integer caches out to the caller. Shared by
  * the cached hit path and vpool_get_cached()'s miss path. */
 static int copy_entry_out(struct irx_vpool *pool, struct vpool_entry *tgt,
-                          PLstr value, int32_t *tc_out, int32_t *ic_out)
+                          lstr_t *value, int32_t *tc_out, int32_t *ic_out)
 {
-    if (Lstrcpy(pool->alloc, value, &tgt->value) != LSTR_OK)
+    if (lstr_copy(pool->alloc, value, &tgt->value) != LSTR_OK)
     {
         return VPOOL_NOMEM;
     }
@@ -926,10 +926,10 @@ static int copy_entry_out(struct irx_vpool *pool, struct vpool_entry *tgt,
 }
 
 int vpool_get_cached(struct irx_vpool *pool, const char *name_data,
-                     int name_len, PLstr value, int32_t *tc_out,
+                     int name_len, lstr_t *value, int32_t *tc_out,
                      int32_t *ic_out, struct vpool_cache_slot *slot)
 {
-    Lstr name;
+    lstr_t name;
     int idx;
     struct vpool_entry *e;
     struct vpool_entry *tgt;
@@ -966,9 +966,9 @@ int vpool_get_cached(struct irx_vpool *pool, const char *name_data,
          * was never assigned) - fall through and re-resolve. */
     }
 
-    name.pstr = (unsigned char *)name_data;
+    name.data = (unsigned char *)name_data;
     name.len = (size_t)name_len;
-    name.maxlen = (size_t)name_len;
+    name.cap = (size_t)name_len;
 
     idx = bucket_index(pool, &name);
     e = find_in_bucket(pool->buckets[idx], &name);
@@ -994,9 +994,9 @@ int vpool_get_cached(struct irx_vpool *pool, const char *name_data,
 }
 
 int vpool_set_buf(struct irx_vpool *pool, const char *name_data, int name_len,
-                  const PLstr value, int32_t tc, int32_t ic)
+                  const lstr_t *value, int32_t tc, int32_t ic)
 {
-    Lstr name;
+    lstr_t name;
     int idx;
     int rc;
     struct vpool_entry *e;
@@ -1011,9 +1011,9 @@ int vpool_set_buf(struct irx_vpool *pool, const char *name_data, int name_len,
         return VPOOL_BADARG;
     }
 
-    name.pstr = (unsigned char *)name_data;
+    name.data = (unsigned char *)name_data;
     name.len = (size_t)name_len;
-    name.maxlen = (size_t)name_len;
+    name.cap = (size_t)name_len;
 
     if (matches_exposed_stem(pool, &name) && pool->parent != NULL)
     {
@@ -1030,7 +1030,7 @@ int vpool_set_buf(struct irx_vpool *pool, const char *name_data, int name_len,
         {
             return VPOOL_BADARG;
         }
-        rc = Lstrcpy(pool->alloc, &tgt->value, value);
+        rc = lstr_copy(pool->alloc, &tgt->value, value);
         if (rc != LSTR_OK)
         {
             return VPOOL_NOMEM;
@@ -1048,13 +1048,13 @@ int vpool_set_buf(struct irx_vpool *pool, const char *name_data, int name_len,
         return VPOOL_NOMEM;
     }
 
-    rc = Lstrcpy(pool->alloc, &e->name, &name);
+    rc = lstr_copy(pool->alloc, &e->name, &name);
     if (rc != LSTR_OK)
     {
         vp_entry_free(pool->alloc, e);
         return VPOOL_NOMEM;
     }
-    rc = Lstrcpy(pool->alloc, &e->value, value);
+    rc = lstr_copy(pool->alloc, &e->value, value);
     if (rc != LSTR_OK)
     {
         vp_entry_free(pool->alloc, e);
@@ -1068,16 +1068,16 @@ int vpool_set_buf(struct irx_vpool *pool, const char *name_data, int name_len,
 
 int vpool_drop_buf(struct irx_vpool *pool, const char *name_data, int name_len)
 {
-    Lstr name;
+    lstr_t name;
 
     if (pool == NULL || name_data == NULL)
     {
         return VPOOL_BADARG;
     }
 
-    name.pstr = (unsigned char *)name_data;
+    name.data = (unsigned char *)name_data;
     name.len = (size_t)name_len;
-    name.maxlen = (size_t)name_len;
+    name.cap = (size_t)name_len;
 
     return vpool_drop(pool, &name);
 }
@@ -1085,7 +1085,7 @@ int vpool_drop_buf(struct irx_vpool *pool, const char *name_data, int name_len)
 int vpool_drop_stem_all(struct irx_vpool *pool,
                         const char *stem_data, int stem_len)
 {
-    Lstr stem_lstr;
+    lstr_t stem_lstr;
     int b;
     struct vpool_entry *e, *prev, *next;
 
@@ -1094,9 +1094,9 @@ int vpool_drop_stem_all(struct irx_vpool *pool,
         return VPOOL_BADARG;
     }
 
-    stem_lstr.pstr = (unsigned char *)stem_data;
+    stem_lstr.data = (unsigned char *)stem_data;
     stem_lstr.len = (size_t)stem_len;
-    stem_lstr.maxlen = (size_t)stem_len;
+    stem_lstr.cap = (size_t)stem_len;
 
     /* If this stem is exposed to a parent pool, delegate there. */
     if (matches_exposed_stem(pool, &stem_lstr) && pool->parent != NULL)

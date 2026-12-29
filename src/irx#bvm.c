@@ -81,7 +81,7 @@ struct bc_call_frame
     const unsigned char *return_pc;
     int argc;
     int push_result; /* 1 = leave return value on eval stack (expr call) */
-    Lstr args[IRX_MAX_ARGS];
+    lstr_t args[IRX_MAX_ARGS];
     int arg_exists[IRX_MAX_ARGS];
     struct irx_vpool *prev_vpool; /* caller's vpool saved by OP_PROC */
     int has_isolated_scope;       /* 1 if OP_PROC created a child scope */
@@ -258,42 +258,42 @@ static void vcache_flush(struct vpool_cache_slot *var_cache, int n_syms)
 }
 
 /* ================================================================== */
-/*  Lstr helpers                                                      */
+/*  lstr_t helpers                                                    */
 /* ================================================================== */
 
-/* Copy a PLstr to an Lstr by value (used for call frame arg saving). */
-static int lstr_copy(struct lstr_alloc *alloc, Lstr *dst, PLstr src)
+/* Copy a lstr_t * to an lstr_t by value (used for call frame arg saving). */
+static int lstr_copy(struct lstr_alloc *alloc, lstr_t *dst, lstr_t *src)
 {
-    size_t len = Llen(src);
+    size_t len = lstr_len(src);
 
-    Lzeroinit(dst);
+    lstr_init(dst);
     if (len == 0)
     {
         return LSTR_OK;
     }
-    if (Lfx(alloc, dst, len) != LSTR_OK)
+    if (lstr_reserve(alloc, dst, len) != LSTR_OK)
     {
         return LSTR_ERR_NOMEM;
     }
-    memcpy(Lpstr(dst), Lpstr(src), len);
-    Llen(dst) = len;
+    memcpy(lstr_data(dst), lstr_data(src), len);
+    lstr_len(dst) = len;
     return LSTR_OK;
 }
 
-/* Copy a raw byte buffer into a stack slot's Lstr, using the given
+/* Copy a raw byte buffer into a stack slot's lstr_t, using the given
  * lstring allocator.  Resets type_cache. */
 static int slot_set_buf(struct bc_stack_slot *slot,
                         struct lstr_alloc *alloc,
                         const char *buf, int len)
 {
-    int rc = Lfx(alloc, slot->str, (size_t)len);
+    int rc = lstr_reserve(alloc, slot->str, (size_t)len);
     if (rc != LSTR_OK)
     {
         return rc;
     }
     if (len > 0)
     {
-        memcpy(Lpstr(slot->str), buf, (size_t)len);
+        memcpy(lstr_data(slot->str), buf, (size_t)len);
     }
     slot->str->len = (size_t)len;
     slot->type_cache = 0;
@@ -301,12 +301,12 @@ static int slot_set_buf(struct bc_stack_slot *slot,
     return LSTR_OK;
 }
 
-/* Copy one slot's Lstr into another. */
+/* Copy one slot's lstr_t into another. */
 static int slot_copy(struct bc_stack_slot *dst,
                      struct lstr_alloc *alloc,
                      const struct bc_stack_slot *src)
 {
-    int rc = Lstrcpy(alloc, dst->str, src->str);
+    int rc = lstr_copy(alloc, dst->str, src->str);
     if (rc != LSTR_OK)
     {
         return rc;
@@ -332,11 +332,11 @@ static int slot_set_bool(struct bc_stack_slot *slot,
 
 static int slot_to_bool(const struct bc_stack_slot *slot)
 {
-    PLstr s = slot->str;
+    lstr_t *s = slot->str;
     /* Accept only "0" or "1" for boolean operands per SC28-1883-0 §7. */
-    if (Llen(s) == 1 && Lpstr(s) != NULL)
+    if (lstr_len(s) == 1 && lstr_data(s) != NULL)
     {
-        char c = (char)Lpstr(s)[0];
+        char c = (char)lstr_data(s)[0];
         if (c == '0')
         {
             return 0;
@@ -443,8 +443,8 @@ static int slot_int32_fast(const struct bc_stack_slot *slot, int allow_parse,
         return 0;
     }
 
-    const char *p = (const char *)Lpstr(slot->str);
-    int len = (int)Llen(slot->str);
+    const char *p = (const char *)lstr_data(slot->str);
+    int len = (int)lstr_len(slot->str);
 
     if (p == NULL || len == 0)
     {
@@ -596,8 +596,8 @@ static int append_tails(char *name, int len,
 {
     for (int i = 0; i < count; i++)
     {
-        const char *tv = (const char *)Lpstr(tails[i].str);
-        int tl = (int)Llen(tails[i].str);
+        const char *tv = (const char *)lstr_data(tails[i].str);
+        int tl = (int)lstr_len(tails[i].str);
         int dot = (i > 0) ? 1 : 0;
 
         if (len + dot + tl > IRXBC_STR_MAX)
@@ -676,7 +676,7 @@ static int32_t slot_to_count(const struct bc_stack_slot *slot)
 
 struct bc_parse_frame
 {
-    Lstr source;
+    lstr_t source;
     int source_len;
     int scan;
     int upper;
@@ -709,11 +709,11 @@ static int pframe_assign(struct bc_parse_frame *pframe,
                          int seg_end, int new_scan, int last_real)
 {
     const char *src =
-        Lpstr(&pframe->source) ? (const char *)Lpstr(&pframe->source) : "";
+        lstr_data(&pframe->source) ? (const char *)lstr_data(&pframe->source) : "";
     int scan = pframe->scan;
     int content_start, value_end;
     int vrc;
-    Lstr val;
+    lstr_t val;
 
     if (seg_end > pframe->source_len)
     {
@@ -767,19 +767,19 @@ static int pframe_assign(struct bc_parse_frame *pframe,
             pframe->cur_sym = -1;
             return IRXBC_ERR_OPCODE;
         }
-        Lzeroinit(&val);
+        lstr_init(&val);
         if (value_end > content_start)
         {
             size_t vlen = (size_t)(value_end - content_start);
-            if (Lfx(alloc, &val, vlen) != LSTR_OK)
+            if (lstr_reserve(alloc, &val, vlen) != LSTR_OK)
             {
                 return IRXBC_ERR_STOR;
             }
-            memcpy(Lpstr(&val), src + content_start, vlen);
-            Llen(&val) = vlen;
+            memcpy(lstr_data(&val), src + content_start, vlen);
+            lstr_len(&val) = vlen;
         }
         vrc = vpool_set_buf(vpool, name_data, name_len, &val, 0, 0);
-        Lfree(alloc, &val);
+        lstr_free(alloc, &val);
         if (vrc != VPOOL_OK)
         {
             pframe->cur_sym = -1;
@@ -789,21 +789,21 @@ static int pframe_assign(struct bc_parse_frame *pframe,
     else if (pframe->cur_cmpd_len > 0)
     {
         /* Compound variable target set by OP_PVAR_STEM */
-        Lzeroinit(&val);
+        lstr_init(&val);
         if (value_end > content_start)
         {
             size_t vlen = (size_t)(value_end - content_start);
-            if (Lfx(alloc, &val, vlen) != LSTR_OK)
+            if (lstr_reserve(alloc, &val, vlen) != LSTR_OK)
             {
                 pframe->cur_cmpd_len = 0;
                 return IRXBC_ERR_STOR;
             }
-            memcpy(Lpstr(&val), src + content_start, vlen);
-            Llen(&val) = vlen;
+            memcpy(lstr_data(&val), src + content_start, vlen);
+            lstr_len(&val) = vlen;
         }
         vrc = vpool_set_buf(vpool, pframe->cur_cmpd, pframe->cur_cmpd_len,
                             &val, 0, 0);
-        Lfree(alloc, &val);
+        lstr_free(alloc, &val);
         if (vrc != VPOOL_OK)
         {
             pframe->cur_cmpd_len = 0;
@@ -1138,10 +1138,10 @@ static int vm_set_sigl(struct irx_vpool *pool, struct irx_wkblk_int *wk,
         wk->wkbi_sigl = (int)e->line;
     }
     char text[12];
-    Lstr val;
-    val.pstr = (unsigned char *)text;
+    lstr_t val;
+    val.data = (unsigned char *)text;
     val.len = (size_t)i32toa((int32_t)e->line, text);
-    val.maxlen = val.len;
+    val.cap = val.len;
     return vpool_set_buf(pool, "SIGL", 4, &val, 0, 0);
 }
 
@@ -1150,10 +1150,10 @@ static int vm_set_sigl(struct irx_vpool *pool, struct irx_wkblk_int *wk,
 static int vm_set_rc(struct irx_vpool *pool, int32_t rc)
 {
     char text[12];
-    Lstr val;
-    val.pstr = (unsigned char *)text;
+    lstr_t val;
+    val.data = (unsigned char *)text;
     val.len = (size_t)i32toa(rc, text);
-    val.maxlen = val.len;
+    val.cap = val.len;
     return vpool_set_buf(pool, "RC", 2, &val, 0, 0);
 }
 
@@ -1195,7 +1195,7 @@ int irx_bc_execute(struct envblock *envblock,
     struct irx_parser *proxy_parser = NULL;
     int *label_pc = NULL;
     const struct irx_bif_entry **bif_cache = NULL; /* WP-BC-OC09 */
-    Lstr *lstrs = NULL;
+    lstr_t *lstrs = NULL;
     void *stack_mem = NULL;
     void *lstr_mem = NULL;
     void *frames_mem = NULL;
@@ -1216,7 +1216,7 @@ int irx_bc_execute(struct envblock *envblock,
     /* The exec's own arguments.  proxy_parser->call_args points into
      * call_frames while a routine is active, so these keep the block
      * that is restored at depth 0 and freed at done: (#262). */
-    Lstr *top_args = NULL;
+    lstr_t *top_args = NULL;
     int *top_arg_exists = NULL;
     int top_argc = 0;
     int n_consts;
@@ -1268,16 +1268,16 @@ int irx_bc_execute(struct envblock *envblock,
     memset(stack_mem, 0, IRXBC_STACK_DEPTH * sizeof(struct bc_stack_slot));
     stack = (struct bc_stack_slot *)stack_mem;
 
-    /* --- Stack: backing Lstr array ----------------------------------- */
+    /* --- Stack: backing lstr_t array ----------------------------------- */
     if (irxstor(RXSMGET,
-                IRXBC_STACK_DEPTH * (int)sizeof(Lstr),
+                IRXBC_STACK_DEPTH * (int)sizeof(lstr_t),
                 &lstr_mem, envblock) != 0)
     {
         vm_rc = IRXBC_ERR_STOR;
         goto done;
     }
-    memset(lstr_mem, 0, IRXBC_STACK_DEPTH * sizeof(Lstr));
-    lstrs = (Lstr *)lstr_mem;
+    memset(lstr_mem, 0, IRXBC_STACK_DEPTH * sizeof(lstr_t));
+    lstrs = (lstr_t *)lstr_mem;
 
     for (i = 0; i < IRXBC_STACK_DEPTH; i++)
     {
@@ -1446,17 +1446,17 @@ int irx_bc_execute(struct envblock *envblock,
     /* Top-level argument string for PARSE ARG / ARG() at program entry. */
     if (args != NULL && args_len > 0)
     {
-        Lstr *la;
+        lstr_t *la;
         int *le;
-        la = (Lstr *)alloc->alloc(
-            (size_t)IRX_MAX_ARGS * sizeof(Lstr), alloc->ctx);
+        la = (lstr_t *)alloc->alloc(
+            (size_t)IRX_MAX_ARGS * sizeof(lstr_t), alloc->ctx);
         le = (int *)alloc->alloc(
             (size_t)IRX_MAX_ARGS * sizeof(int), alloc->ctx);
         if (la == NULL || le == NULL)
         {
             if (la != NULL)
             {
-                alloc->dealloc(la, (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+                alloc->dealloc(la, (size_t)IRX_MAX_ARGS * sizeof(lstr_t),
                                alloc->ctx);
             }
             if (le != NULL)
@@ -1467,18 +1467,18 @@ int irx_bc_execute(struct envblock *envblock,
             vm_rc = IRXBC_ERR_STOR;
             goto done;
         }
-        memset(la, 0, (size_t)IRX_MAX_ARGS * sizeof(Lstr));
+        memset(la, 0, (size_t)IRX_MAX_ARGS * sizeof(lstr_t));
         memset(le, 0, (size_t)IRX_MAX_ARGS * sizeof(int));
-        if (Lfx(alloc, &la[0], (size_t)args_len) != LSTR_OK)
+        if (lstr_reserve(alloc, &la[0], (size_t)args_len) != LSTR_OK)
         {
-            alloc->dealloc(la, (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+            alloc->dealloc(la, (size_t)IRX_MAX_ARGS * sizeof(lstr_t),
                            alloc->ctx);
             alloc->dealloc(le, (size_t)IRX_MAX_ARGS * sizeof(int),
                            alloc->ctx);
             vm_rc = IRXBC_ERR_STOR;
             goto done;
         }
-        memcpy(la[0].pstr, args, (size_t)args_len);
+        memcpy(la[0].data, args, (size_t)args_len);
         la[0].len = (size_t)args_len;
         le[0] = 1;
         top_args = la;
@@ -1525,9 +1525,9 @@ int irx_bc_execute(struct envblock *envblock,
 
                     if (sp >= 1)
                     {
-                        PLstr s = stack[sp - 1].str;
-                        const unsigned char *p = Lpstr(s);
-                        size_t len = Llen(s);
+                        lstr_t *s = stack[sp - 1].str;
+                        const unsigned char *p = lstr_data(s);
+                        size_t len = lstr_len(s);
                         size_t ki;
                         int neg = 0;
 
@@ -1607,7 +1607,7 @@ int irx_bc_execute(struct envblock *envblock,
                 {
                     /* Push an omitted-argument marker (WP-BC-ARGOMIT).
                      * The slot carries an empty string so a BIF sees a
-                     * non-NULL empty Lstr (token-walk parity); the
+                     * non-NULL empty lstr_t (token-walk parity); the
                      * OMITTED type_cache tag tells OP_CALL / OP_CALL_BIF
                      * to record the slot as a non-existent argument
                      * (arg_exists=0) when the target is an internal
@@ -1843,8 +1843,8 @@ int irx_bc_execute(struct envblock *envblock,
                         goto done;
                     }
                     unsigned char *val =
-                        (unsigned char *)Lpstr(stack[sp].str);
-                    for (size_t k = 0; k < Llen(stack[sp].str); k++)
+                        (unsigned char *)lstr_data(stack[sp].str);
+                    for (size_t k = 0; k < lstr_len(stack[sp].str); k++)
                     {
                         val[k] = (unsigned char)toupper(val[k]);
                     }
@@ -1892,8 +1892,8 @@ int irx_bc_execute(struct envblock *envblock,
                         int tl;
                         int j;
 
-                        tv = (const char *)Lpstr(stack[sp - tail_cnt + i].str);
-                        tl = (int)Llen(stack[sp - tail_cnt + i].str);
+                        tv = (const char *)lstr_data(stack[sp - tail_cnt + i].str);
+                        tl = (int)lstr_len(stack[sp - tail_cnt + i].str);
                         if (i > 0)
                         {
                             if (name_pos >= IRXBC_STR_MAX)
@@ -1992,9 +1992,9 @@ int irx_bc_execute(struct envblock *envblock,
                         int tl;
                         int j;
 
-                        tv = (const char *)Lpstr(
+                        tv = (const char *)lstr_data(
                             stack[sp - tail_cnt - 1 + i].str);
-                        tl = (int)Llen(stack[sp - tail_cnt - 1 + i].str);
+                        tl = (int)lstr_len(stack[sp - tail_cnt - 1 + i].str);
                         if (i > 0)
                         {
                             if (name_pos >= IRXBC_STR_MAX)
@@ -2083,9 +2083,9 @@ int irx_bc_execute(struct envblock *envblock,
                             int tl;
                             int j;
 
-                            tv = (const char *)Lpstr(
+                            tv = (const char *)lstr_data(
                                 stack[sp - tail_cnt + i].str);
-                            tl = (int)Llen(stack[sp - tail_cnt + i].str);
+                            tl = (int)lstr_len(stack[sp - tail_cnt + i].str);
                             if (i > 0)
                             {
                                 if (name_pos >= IRXBC_STR_MAX)
@@ -2268,14 +2268,14 @@ int irx_bc_execute(struct envblock *envblock,
                         if (arc != IRXPARS_OK)
                         {
                             /* Fall back to string comparison */
-                            int slen_a = (int)Llen(stack[sp - 1].str);
-                            int slen_b = (int)Llen(stack[sp].str);
+                            int slen_a = (int)lstr_len(stack[sp - 1].str);
+                            int slen_b = (int)lstr_len(stack[sp].str);
                             int min_len =
                                 slen_a < slen_b ? slen_a : slen_b;
-                            int scmp = (Lpstr(stack[sp - 1].str) &&
-                                        Lpstr(stack[sp].str))
-                                           ? memcmp(Lpstr(stack[sp - 1].str),
-                                                    Lpstr(stack[sp].str),
+                            int scmp = (lstr_data(stack[sp - 1].str) &&
+                                        lstr_data(stack[sp].str))
+                                           ? memcmp(lstr_data(stack[sp - 1].str),
+                                                    lstr_data(stack[sp].str),
                                                     (size_t)min_len)
                                            : 0;
                             if (scmp == 0)
@@ -2337,14 +2337,14 @@ int irx_bc_execute(struct envblock *envblock,
                         vm_rc = IRXBC_ERR_STACK;
                         goto done;
                     }
-                    la = (int)Llen(stack[sp - 2].str);
-                    lb = (int)Llen(stack[sp - 1].str);
+                    la = (int)lstr_len(stack[sp - 2].str);
+                    lb = (int)lstr_len(stack[sp - 1].str);
                     min_len = la < lb ? la : lb;
-                    if (Lpstr(stack[sp - 2].str) &&
-                        Lpstr(stack[sp - 1].str))
+                    if (lstr_data(stack[sp - 2].str) &&
+                        lstr_data(stack[sp - 1].str))
                     {
-                        cmp = memcmp(Lpstr(stack[sp - 2].str),
-                                     Lpstr(stack[sp - 1].str),
+                        cmp = memcmp(lstr_data(stack[sp - 2].str),
+                                     lstr_data(stack[sp - 1].str),
                                      (size_t)min_len);
                     }
                     else
@@ -2501,8 +2501,8 @@ int irx_bc_execute(struct envblock *envblock,
                         goto done;
                     }
                     /* Append stack[sp-1] to stack[sp-2] in-place. */
-                    if (Lstrcat(alloc, stack[sp - 2].str,
-                                stack[sp - 1].str) != LSTR_OK)
+                    if (lstr_append(alloc, stack[sp - 2].str,
+                                    stack[sp - 1].str) != LSTR_OK)
                     {
                         vm_rc = IRXBC_ERR_STOR;
                         goto done;
@@ -2520,9 +2520,9 @@ int irx_bc_execute(struct envblock *envblock,
                         goto done;
                     }
                     /* Insert one blank then append. */
-                    if (Lcat(alloc, stack[sp - 2].str, " ") != LSTR_OK ||
-                        Lstrcat(alloc, stack[sp - 2].str,
-                                stack[sp - 1].str) != LSTR_OK)
+                    if (lstr_append_cstr(alloc, stack[sp - 2].str, " ") != LSTR_OK ||
+                        lstr_append(alloc, stack[sp - 2].str,
+                                    stack[sp - 1].str) != LSTR_OK)
                     {
                         vm_rc = IRXBC_ERR_STOR;
                         goto done;
@@ -2593,7 +2593,7 @@ int irx_bc_execute(struct envblock *envblock,
                 case OP_SAY:
                 {
                     struct irxexte *exte;
-                    int (*io_fn)(int, PLstr, struct envblock *);
+                    int (*io_fn)(int, lstr_t *, struct envblock *);
                     int irc;
 
                     if (sp < 1)
@@ -2608,7 +2608,7 @@ int irx_bc_execute(struct envblock *envblock,
                         vm_rc = IRXBC_ERR_IO;
                         goto done;
                     }
-                    io_fn = (int (*)(int, PLstr,
+                    io_fn = (int (*)(int, lstr_t *,
                                      struct envblock *))exte->io_routine;
                     irc = io_fn(RXFWRITE, stack[sp].str, envblock);
                     if (irc != 0)
@@ -2755,7 +2755,7 @@ int irx_bc_execute(struct envblock *envblock,
                             {
                                 continue;
                             }
-                            PLstr src = stack[sp - nargs + ci].str;
+                            lstr_t *src = stack[sp - nargs + ci].str;
                             if (lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
                             {
                                 vm_rc = IRXBC_ERR_STOR;
@@ -2790,7 +2790,7 @@ int irx_bc_execute(struct envblock *envblock,
                     {
                         /* BIF fallback for CALL stmt */
                         const struct irx_bif_entry *bife;
-                        PLstr argv_arr[IRX_MAX_ARGS];
+                        lstr_t *argv_arr[IRX_MAX_ARGS];
                         int ci;
                         int brc;
                         int bad_idx;
@@ -2919,7 +2919,7 @@ int irx_bc_execute(struct envblock *envblock,
                             {
                                 continue;
                             }
-                            PLstr src = stack[sp - nargs + ci].str;
+                            lstr_t *src = stack[sp - nargs + ci].str;
                             if (lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
                             {
                                 vm_rc = IRXBC_ERR_STOR;
@@ -2954,7 +2954,7 @@ int irx_bc_execute(struct envblock *envblock,
                     {
                         /* BIF dispatch */
                         const struct irx_bif_entry *bife;
-                        PLstr argv_arr[IRX_MAX_ARGS];
+                        lstr_t *argv_arr[IRX_MAX_ARGS];
                         int brc;
                         int bad_idx;
 
@@ -3012,8 +3012,8 @@ int irx_bc_execute(struct envblock *envblock,
                         }
                         if (slot_set_buf(
                                 &stack[sp], alloc,
-                                (const char *)Lpstr(&proxy_parser->result),
-                                (int)Llen(&proxy_parser->result)) != LSTR_OK)
+                                (const char *)lstr_data(&proxy_parser->result),
+                                (int)lstr_len(&proxy_parser->result)) != LSTR_OK)
                         {
                             vm_rc = IRXBC_ERR_STOR;
                             goto done;
@@ -3058,7 +3058,7 @@ int irx_bc_execute(struct envblock *envblock,
 
                         for (ci = 0; ci < IRX_MAX_ARGS; ci++)
                         {
-                            Lfree(alloc, &cf->args[ci]);
+                            lstr_free(alloc, &cf->args[ci]);
                         }
                         pc = cf->return_pc;
                         if (call_sp > 0)
@@ -3137,7 +3137,7 @@ int irx_bc_execute(struct envblock *envblock,
 
                         for (ci = 0; ci < IRX_MAX_ARGS; ci++)
                         {
-                            Lfree(alloc, &cf->args[ci]);
+                            lstr_free(alloc, &cf->args[ci]);
                         }
                         pc = cf->return_pc;
                         if (call_sp > 0)
@@ -3205,8 +3205,8 @@ int irx_bc_execute(struct envblock *envblock,
                     /* Close active parse frame */
                     if (pframe.active)
                     {
-                        Lfree(alloc, &pframe.source);
-                        Lzeroinit(&pframe.source);
+                        lstr_free(alloc, &pframe.source);
+                        lstr_init(&pframe.source);
                         pframe.active = 0;
                     }
 
@@ -3242,8 +3242,8 @@ int irx_bc_execute(struct envblock *envblock,
 
                     /* Uppercase the popped label name */
                     {
-                        PLstr s = stack[sp].str;
-                        nlen = (int)Llen(s);
+                        lstr_t *s = stack[sp].str;
+                        nlen = (int)lstr_len(s);
                         if (nlen > IRXBC_STR_MAX)
                         {
                             vm_rc = IRXBC_ERR_UNSUP;
@@ -3252,7 +3252,7 @@ int irx_bc_execute(struct envblock *envblock,
                         for (k = 0; k < nlen; k++)
                         {
                             name_upper[k] =
-                                (char)toupper((unsigned char)Lpstr(s)[k]);
+                                (char)toupper((unsigned char)lstr_data(s)[k]);
                         }
                     }
 
@@ -3281,8 +3281,8 @@ int irx_bc_execute(struct envblock *envblock,
                     /* Close active parse frame */
                     if (pframe.active)
                     {
-                        Lfree(alloc, &pframe.source);
-                        Lzeroinit(&pframe.source);
+                        lstr_free(alloc, &pframe.source);
+                        lstr_init(&pframe.source);
                         pframe.active = 0;
                     }
 
@@ -3456,8 +3456,8 @@ int irx_bc_execute(struct envblock *envblock,
                     wk = (struct irx_wkblk_int *)envblock->envblock_workblok_ext;
                     if (wk != NULL)
                     {
-                        src = (const char *)Lpstr(stack[sp].str);
-                        src_len = (int)Llen(stack[sp].str);
+                        src = (const char *)lstr_data(stack[sp].str);
+                        src_len = (int)lstr_len(stack[sp].str);
                         n = (src_len > 8) ? 8 : src_len;
                         memcpy(wk->wkbi_prev_address, wk->wkbi_address, 8);
                         memcpy(wk->wkbi_address, src, (size_t)n);
@@ -3502,8 +3502,8 @@ int irx_bc_execute(struct envblock *envblock,
                     {
                         break;
                     }
-                    irx_cond_command(envblock, cond, Lpstr(stack[sp].str),
-                                     Llen(stack[sp].str));
+                    irx_cond_command(envblock, cond, lstr_data(stack[sp].str),
+                                     lstr_len(stack[sp].str));
                     int ci_c = cond_bit_index(cond);
                     if (ci_c < 0 || cond_lsi[ci_c] < 0 || label_pc == NULL ||
                         label_pc[cond_lsi[ci_c]] < 0)
@@ -3608,24 +3608,24 @@ int irx_bc_execute(struct envblock *envblock,
                         goto done;
                     }
                     sp--;
-                    Lfree(alloc, &pframe.source);
-                    Lzeroinit(&pframe.source);
+                    lstr_free(alloc, &pframe.source);
+                    lstr_init(&pframe.source);
                     pframe.upper = (pbflags & 1);
                     pframe.scan = 0;
                     pframe.cur_sym = -1;
                     pframe.cur_dot = 0;
-                    if (Lstrcpy(alloc, &pframe.source, stack[sp].str) !=
+                    if (lstr_copy(alloc, &pframe.source, stack[sp].str) !=
                         LSTR_OK)
                     {
                         vm_rc = IRXBC_ERR_STOR;
                         goto done;
                     }
-                    pframe.source_len = (int)Llen(&pframe.source);
+                    pframe.source_len = (int)lstr_len(&pframe.source);
                     if (pframe.upper && pframe.source_len > 0)
                     {
                         size_t ui;
                         unsigned char *up =
-                            (unsigned char *)Lpstr(&pframe.source);
+                            (unsigned char *)lstr_data(&pframe.source);
                         for (ui = 0; ui < (size_t)pframe.source_len; ui++)
                         {
                             up[ui] = (unsigned char)toupper((int)up[ui]);
@@ -3636,8 +3636,8 @@ int irx_bc_execute(struct envblock *envblock,
                 }
 
                 case OP_PARSE_END:
-                    Lfree(alloc, &pframe.source);
-                    Lzeroinit(&pframe.source);
+                    lstr_free(alloc, &pframe.source);
+                    lstr_init(&pframe.source);
                     pframe.active = 0;
                     pframe.source_len = 0;
                     pframe.scan = 0;
@@ -3681,9 +3681,9 @@ int irx_bc_execute(struct envblock *envblock,
                     {
                         const char *tv;
                         int tl, m;
-                        tv = (const char *)Lpstr(
+                        tv = (const char *)lstr_data(
                             stack[sp - tail_cnt + k].str);
-                        tl = (int)Llen(stack[sp - tail_cnt + k].str);
+                        tl = (int)lstr_len(stack[sp - tail_cnt + k].str);
                         if (k > 0)
                         {
                             if (name_pos >= IRXBC_STR_MAX)
@@ -3755,8 +3755,8 @@ int irx_bc_execute(struct envblock *envblock,
                     for (si = pframe.scan;
                          si + lit_len <= pframe.source_len; si++)
                     {
-                        if (Lpstr(&pframe.source) != NULL &&
-                            memcmp((const char *)Lpstr(&pframe.source) + si,
+                        if (lstr_data(&pframe.source) != NULL &&
+                            memcmp((const char *)lstr_data(&pframe.source) + si,
                                    lit_data, (size_t)lit_len) == 0)
                         {
                             found = si;
@@ -3856,14 +3856,14 @@ int irx_bc_execute(struct envblock *envblock,
                     int sym_idx_v = read_u16(pc);
                     const char *var_name;
                     int var_name_len;
-                    Lstr var_val;
+                    lstr_t var_val;
                     int var_val_len;
                     const char *var_val_ptr;
                     int found, si2, seg_end_v, new_scan_v, prc;
                     int32_t tc2 = 0, ic2 = 0;
                     pc += 2;
 
-                    Lzeroinit(&var_val);
+                    lstr_init(&var_val);
                     var_name_len =
                         get_entry(sym_base, n_syms, sym_idx_v, &var_name);
                     if (var_name_len < 0)
@@ -3890,12 +3890,12 @@ int irx_bc_execute(struct envblock *envblock,
                         break;
                     }
 
-                    var_val_len = (int)Llen(&var_val);
-                    var_val_ptr = (const char *)Lpstr(&var_val);
+                    var_val_len = (int)lstr_len(&var_val);
+                    var_val_ptr = (const char *)lstr_data(&var_val);
 
                     if (var_val_len <= 0 || var_val_ptr == NULL)
                     {
-                        Lfree(alloc, &var_val);
+                        lstr_free(alloc, &var_val);
                         /* Empty string value: same as unset — split at
                          * current scan position, do not advance.          */
                         prc = pframe_assign(&pframe, vpool, alloc,
@@ -3914,8 +3914,8 @@ int irx_bc_execute(struct envblock *envblock,
                     for (si2 = pframe.scan;
                          si2 + var_val_len <= pframe.source_len; si2++)
                     {
-                        if (Lpstr(&pframe.source) != NULL &&
-                            memcmp((const char *)Lpstr(&pframe.source) + si2,
+                        if (lstr_data(&pframe.source) != NULL &&
+                            memcmp((const char *)lstr_data(&pframe.source) + si2,
                                    var_val_ptr,
                                    (size_t)var_val_len) == 0)
                         {
@@ -3923,7 +3923,7 @@ int irx_bc_execute(struct envblock *envblock,
                             break;
                         }
                     }
-                    Lfree(alloc, &var_val);
+                    lstr_free(alloc, &var_val);
 
                     if (found >= 0)
                     {
@@ -4065,7 +4065,7 @@ int irx_bc_execute(struct envblock *envblock,
                     int sym_idx = read_u16(pc);
                     const char *name_data;
                     int name_len;
-                    Lstr name_lstr; /* stack Lstr wrapping sym table — read-only */
+                    lstr_t name_lstr; /* stack lstr_t wrapping sym table — read-only */
                     int erc;
 
                     pc += 2;
@@ -4075,8 +4075,8 @@ int irx_bc_execute(struct envblock *envblock,
                         vm_rc = IRXBC_ERR_OPCODE;
                         goto done;
                     }
-                    Lzeroinit(&name_lstr);
-                    name_lstr.pstr = (unsigned char *)name_data;
+                    lstr_init(&name_lstr);
+                    name_lstr.data = (unsigned char *)name_data;
                     name_lstr.len = (size_t)name_len;
                     if (name_len > 0 && name_data[name_len - 1] == '.')
                     {
@@ -4100,8 +4100,8 @@ int irx_bc_execute(struct envblock *envblock,
                     const char *name_data;
                     int name_len;
                     struct bc_call_frame *cf;
-                    Lstr iname; /* stack Lstr wrapping sym table — read-only */
-                    Lstr ival;
+                    lstr_t iname; /* stack lstr_t wrapping sym table — read-only */
+                    lstr_t ival;
                     size_t ipos;
                     size_t ilen;
 
@@ -4123,10 +4123,10 @@ int irx_bc_execute(struct envblock *envblock,
                         vm_rc = IRXBC_ERR_OPCODE;
                         goto done;
                     }
-                    Lzeroinit(&iname);
-                    iname.pstr = (unsigned char *)name_data;
+                    lstr_init(&iname);
+                    iname.data = (unsigned char *)name_data;
                     iname.len = (size_t)name_len;
-                    Lzeroinit(&ival);
+                    lstr_init(&ival);
                     vpool_get(cf->prev_vpool, &iname, &ival);
                     ilen = ival.len;
                     ipos = 0;
@@ -4134,18 +4134,18 @@ int irx_bc_execute(struct envblock *envblock,
                     {
                         size_t wstart;
                         size_t wend;
-                        Lstr ename;
+                        lstr_t ename;
                         size_t ui;
                         int erc;
 
                         while (ipos < ilen &&
-                               isspace((unsigned char)ival.pstr[ipos]))
+                               isspace((unsigned char)ival.data[ipos]))
                         {
                             ipos++;
                         }
                         wstart = ipos;
                         while (ipos < ilen &&
-                               !isspace((unsigned char)ival.pstr[ipos]))
+                               !isspace((unsigned char)ival.data[ipos]))
                         {
                             ipos++;
                         }
@@ -4154,22 +4154,22 @@ int irx_bc_execute(struct envblock *envblock,
                         {
                             break;
                         }
-                        Lzeroinit(&ename);
-                        if (Lfx(alloc, &ename, wend - wstart) != LSTR_OK)
+                        lstr_init(&ename);
+                        if (lstr_reserve(alloc, &ename, wend - wstart) != LSTR_OK)
                         {
-                            Lfree(alloc, &ival);
+                            lstr_free(alloc, &ival);
                             vm_rc = IRXBC_ERR_STOR;
                             goto done;
                         }
-                        memcpy(ename.pstr, ival.pstr + wstart, wend - wstart);
+                        memcpy(ename.data, ival.data + wstart, wend - wstart);
                         ename.len = wend - wstart;
                         for (ui = 0; ui < ename.len; ui++)
                         {
-                            ename.pstr[ui] =
-                                (unsigned char)toupper((int)ename.pstr[ui]);
+                            ename.data[ui] =
+                                (unsigned char)toupper((int)ename.data[ui]);
                         }
                         if (ename.len > 0 &&
-                            ename.pstr[ename.len - 1] == '.')
+                            ename.data[ename.len - 1] == '.')
                         {
                             erc = vpool_expose_stem(vpool, &ename);
                         }
@@ -4177,15 +4177,15 @@ int irx_bc_execute(struct envblock *envblock,
                         {
                             erc = vpool_expose_var(vpool, &ename);
                         }
-                        Lfree(alloc, &ename);
+                        lstr_free(alloc, &ename);
                         if (erc != VPOOL_OK)
                         {
-                            Lfree(alloc, &ival);
+                            lstr_free(alloc, &ival);
                             vm_rc = IRXBC_ERR_STOR;
                             goto done;
                         }
                     }
-                    Lfree(alloc, &ival);
+                    lstr_free(alloc, &ival);
                     break;
                 }
 
@@ -4239,8 +4239,8 @@ int irx_bc_execute(struct envblock *envblock,
 
             if (pframe.active)
             {
-                Lfree(alloc, &pframe.source);
-                Lzeroinit(&pframe.source);
+                lstr_free(alloc, &pframe.source);
+                lstr_init(&pframe.source);
                 pframe.active = 0;
             }
             sp = vm_signal_in_routine(call_frames, call_sp);
@@ -4349,10 +4349,10 @@ done:
     /* Free parse frame source if active */
     if (pframe.active)
     {
-        Lfree(alloc, &pframe.source);
+        lstr_free(alloc, &pframe.source);
     }
 
-    /* Free any active call frame arg Lstr buffers */
+    /* Free any active call frame arg lstr_t buffers */
     if (call_frames != NULL)
     {
         int fi, ci;
@@ -4360,15 +4360,15 @@ done:
         {
             for (ci = 0; ci < IRX_MAX_ARGS; ci++)
             {
-                Lfree(alloc, &call_frames[fi].args[ci]);
+                lstr_free(alloc, &call_frames[fi].args[ci]);
             }
         }
     }
 
-    /* Free proxy parser result Lstr */
+    /* Free proxy parser result lstr_t */
     if (proxy_parser != NULL)
     {
-        Lfree(alloc, &proxy_parser->result);
+        lstr_free(alloc, &proxy_parser->result);
     }
 
     /* Free the top-level arguments.  Not via proxy_parser->call_args:
@@ -4379,9 +4379,9 @@ done:
         int ci;
         for (ci = 0; ci < top_argc; ci++)
         {
-            Lfree(alloc, &top_args[ci]);
+            lstr_free(alloc, &top_args[ci]);
         }
-        alloc->dealloc(top_args, (size_t)IRX_MAX_ARGS * sizeof(Lstr),
+        alloc->dealloc(top_args, (size_t)IRX_MAX_ARGS * sizeof(lstr_t),
                        alloc->ctx);
     }
     if (top_arg_exists != NULL)
@@ -4390,12 +4390,12 @@ done:
                        alloc->ctx);
     }
 
-    /* Free Lstr buffers */
+    /* Free lstr_t buffers */
     if (lstrs != NULL)
     {
         for (i = 0; i < IRXBC_STACK_DEPTH; i++)
         {
-            Lfree(alloc, &lstrs[i]);
+            lstr_free(alloc, &lstrs[i]);
         }
     }
 

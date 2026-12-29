@@ -86,17 +86,17 @@ static int tests_failed = 0;
 
 static char g_cap[CAPBUF_SIZE];
 
-static int capture_io(int function, PLstr data, struct envblock *envblock)
+static int capture_io(int function, lstr_t *data, struct envblock *envblock)
 {
     (void)envblock;
-    if (function == RXFWRITE && data != NULL && Lpstr(data) != NULL)
+    if (function == RXFWRITE && data != NULL && lstr_data(data) != NULL)
     {
-        size_t n = Llen(data);
+        size_t n = lstr_len(data);
         if (n >= sizeof(g_cap))
         {
             n = sizeof(g_cap) - 1;
         }
-        memcpy(g_cap, Lpstr(data), n);
+        memcpy(g_cap, lstr_data(data), n);
         g_cap[n] = '\0';
     }
     return 0;

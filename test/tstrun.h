@@ -56,15 +56,15 @@ static void cap_reset(void)
     g_cap[0] = '\0';
 }
 
-static int capture_io(int function, PLstr data, struct envblock *envblock)
+static int capture_io(int function, lstr_t *data, struct envblock *envblock)
 {
     (void)envblock;
-    int n = (data != NULL && Lpstr(data) != NULL) ? (int)Llen(data) : -1;
+    int n = (data != NULL && lstr_data(data) != NULL) ? (int)lstr_len(data) : -1;
 
     /* One line per SAY; what does not fit is left out. */
     if (function == RXFWRITE && n >= 0 && g_cap_len + n + 1 < CAPBUF_SIZE)
     {
-        memcpy(g_cap + g_cap_len, Lpstr(data), (size_t)n);
+        memcpy(g_cap + g_cap_len, lstr_data(data), (size_t)n);
         g_cap_len += n;
         g_cap[g_cap_len++] = '\n';
         g_cap[g_cap_len] = '\0';

@@ -17,7 +17,7 @@
 #include "irxcond.h"
 #include "irxfunc.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;

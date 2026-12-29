@@ -56,18 +56,18 @@ static void cap_reset(void)
 }
 
 /* Every line the I/O routine is given -- SAY, trace and messages. */
-static int capture_io(int function, PLstr data, struct envblock *envblock)
+static int capture_io(int function, lstr_t *data, struct envblock *envblock)
 {
     (void)function;
     (void)envblock;
     if (data != NULL)
     {
-        int n = (int)Llen(data);
+        int n = (int)lstr_len(data);
         if (g_cap_len + n + 1 < CAPBUF_SIZE)
         {
             if (n > 0)
             {
-                memcpy(g_cap + g_cap_len, Lpstr(data), (size_t)n);
+                memcpy(g_cap + g_cap_len, lstr_data(data), (size_t)n);
             }
             g_cap_len += n;
             g_cap[g_cap_len++] = '\n';
