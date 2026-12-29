@@ -1,18 +1,20 @@
-         TITLE 'IKJEFTRX - REXX/370 ENVIRONMENT BRING-UP FOR IKJEFT01'
+         TITLE 'IKJEFTRX - REKX/370 ENVIRONMENT BRING-UP FOR IKJEFT01'
 *
 *  IKJEFTRX - Build the default REXX language processor environment
 *             at TMP start.  Loads IRXANCHR so its CDE lives in the
 *             Step-TCB JPQ (survives XCTL, found by command subtasks
 *             via JPA lookup), then calls IRXINIT INITENVB, which
-*             fills IRXANCHR slot 1.
+*             fills IRXANCHR slot 1, and DELETEs IRXINIT again: a
+*             session holds the environment, not the code that built
+*             it (#256).
 *
 *  Replaces the IRXTMPW TMP wrapper.  IRXTMPW reached only the logon
 *  path; this CSECT is called from IKJEFT01 at the point where the
 *  foreground and background paths converge, so the batch TMP is
 *  covered too.
 *
-*  A BLDL decides whether REXX/370 is installed at all.  Without it
-*  every logon on a system that carries no REXX/370 would drive a
+*  A BLDL decides whether REKX/370 is installed at all.  Without it
+*  every logon on a system that carries no REKX/370 would drive a
 *  LOAD into its ERRET path, which is a recovery entry, not a
 *  question.  BLDL asks the question.
 *
@@ -73,7 +75,7 @@ IKJEFTRX CSECT
          LR    R13,R1
          USING WAREA,R13
 *
-* --- is REXX/370 installed at all? ---
+* --- is REKX/370 installed at all? ---
          MVC   WBLDL(BLDLLEN),BLDLPAT
 *  Use the SYMBOLIC list form, as IBM's own callers do
 *  (IKJEBECI:320).  BLDL 0,(1) with the address already in R1 is
@@ -115,10 +117,19 @@ IKJEFTRX CSECT
          LA    R1,WVLIST
          LR    R15,R2
          BALR  R14,R15
+*
+*  IRXINIT has done its work, with or without success: give it back.
+*  Nothing of the environment points into it (#255); test/tstinptr.c
+*  checks that.  The routines the environment uses are load modules of
+*  their own, LOADed by IRXINIT under this task, and stay.  So does
+*  IRXANCHR.  DELETE takes back only the LOAD above, so a copy another
+*  LOAD holds is not touched.
+         DELETE EP=IRXINIT
+*
 *  No message either way.  Success shows itself: the first exec
 *  from SYSEXEC runs as REXX.  A failed IRXINIT leaves ECTENVBK
 *  empty, IKJCT437 then hands every exec back to CLIST, and TSO
-*  goes on as without REXX/370.  (IKJ56942I, which said so at
+*  goes on as without REKX/370.  (IKJ56942I, which said so at
 *  every logon, is gone.)
 *
 RELEASE  DS    0H

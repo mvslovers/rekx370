@@ -639,6 +639,19 @@ host = false
 sources = ["test/tstdead.c", "src/irx#anch.c", "src/irx#svc.c", "test/trxcall.asm", "test/trxldc.asm"]
 
 # ---------------------------------------------------------------
+# TSTINPTR - GitHub #256: no block of an environment points into
+# IRXINIT, and the environment works once IRXINIT is DELETEd.
+# Through the production modules.  The assembler stubs stay last, as
+# for TSTCONC.
+# ---------------------------------------------------------------
+[[test]]
+name = "TSTINPTR"
+rent = false
+reus = false
+host = false
+sources = ["test/tstinptr.c", "src/irx#anch.c", "src/irx#svc.c", "test/trxcall.asm", "test/trxldc.asm"]
+
+# ---------------------------------------------------------------
 # TSTR0 - GitHub #361: PGM=IRXJCL with any content of register 0,
 # through the production modules.  The assembler stubs stay last, as
 # for TSTCONC.

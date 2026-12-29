@@ -1,5 +1,20 @@
 # IKJCT437 — Sprachentscheidung beim impliziten Aufruf
 
+## Stand 2026-12-29: ZMG0002 als Quelle (#349)
+
+- **Auslieferung** als Bibliothek `USERMOD.ZMG0002` (Quellen, MCS, Jobs) statt
+  als Deck-Strom. IFOX00 (SYS1.MACLIB, SYS1.AMODGEN) übersetzt alle vier Module
+  ohne Meldung, Text, ESD und RLD wie bei as370.
+- **Alter statt Slotnummer** ist belegt: `lab/envorder.py` baut eine ältere
+  Umgebung im höheren Slot und leeres ECTENVBK. Der alte IKJCT437 nimmt die
+  ältere, der neue die jüngere.
+- **Falle:** SMP nimmt einen neuen Bau über den eingespielten alten mit RC 0
+  an. Dass vorher ein RESTORE nötig ist, zeigt nur ZMG02CK.
+- **Falle:** Auf MVS/CE 4.1.2 verlangt der RESTORE vorher
+  `ACCEPT GROUP(UY13431) .`; `ACCEPT SELECT(UY13431)` endet mit HMA3022
+  (UZ82014 fehlt). SYS1.CMDLIB ist dort fast voll und nahm beim Wechsel einen
+  zweiten Extent; EXEC ist dann bis zum IPL nicht ladbar.
+
 ## Stand 2026-10-05: Operanden ans Exec (#331)
 
 Bis hierhin kam bei **keinem** EXEC-Aufruf ein Argument beim Exec an:

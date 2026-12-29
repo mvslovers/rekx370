@@ -1,21 +1,33 @@
 #!/usr/bin/env python3
-"""tso/lab/zmg_install.py - install the TSO usermod on MVSCE-LAB, step by step.
+"""tso/lab/zmg_install.py - install ZMG0002 on the target, step by step.
 
-    python3 tso/usermod.py                     # build/tso/ZMG0002.smp
-    python3 tso/lab/zmg_install.py backup [SUFFIX]  # IKJEFT01/0A, EXEC/EX
-    python3 tso/lab/zmg_install.py restorecheck | restore
-    python3 tso/lab/zmg_install.py rejectcheck  | reject
-    python3 tso/lab/zmg_install.py receive
-    python3 tso/lab/zmg_install.py applycheck
-    python3 tso/lab/zmg_install.py apply
+    python3 tso/usermod.py --xmit                  # build/tso/ZMG0002.xmit
+    python3 tso/lab/zmg_install.py upload          # RECEIVE USERMOD.ZMG0002
+    python3 tso/lab/zmg_install.py job ZMG02CK     # any job member: check,
+    python3 tso/lab/zmg_install.py job ZMG02BK     #   back up,
+    python3 tso/lab/zmg_install.py job ZMG02RS     #   remove
+    python3 tso/lab/zmg_install.py receive         # member $INSTALL:
+                        # assemble, REJECT, RECEIVE, APPLY CHECK
+    python3 tso/lab/zmg_install.py apply           # member ZMG02AP
     python3 tso/lab/zmg_install.py verify
+    python3 tso/lab/zmg_install.py smp 'STATEMENT' # one SMP statement
 
-APPLY only, never ACCEPT (see the cover letter in tso/usermod/ZMG0002.mcs).
-verify is the real test: a condition code says the job ran, not that the
-right bytes landed. It compares the load modules SMP built in SYS1.LPALIB
-and SYS1.CMDLIB byte for byte with the ones tso/lmod_link.py testlib put
-into REXX370.TSO.LINKLIB, which are the modules the batch TMP tests ran
-(JOB01253/JOB01255). Same decks and same link-edit order, so the two must
+The jobs are submitted from the members of USERMOD.ZMG0002 on the target,
+as the XMIT delivered them, with the job card of the target. YOUR. in a
+job (the backup library of ZMG02BK and ZMG02RS) becomes the target's HLQ.
+
+What must be true first is in the cover letter (tso/usermod/ZMG0002.mcs).
+MVS/CE 4.1.2 needs, after ZMG0001 (BREXX/370) is restored:
+
+    python3 tso/lab/zmg_install.py smp 'APPLY SELECT(UY13431) .'
+    python3 tso/lab/zmg_install.py smp 'ACCEPT GROUP(UY13431) .'
+
+APPLY only, never ACCEPT ZMG0002. verify is the real test: a condition code
+says the job ran, not that the right bytes landed. It compares the load
+modules SMP built in SYS1.LPALIB and SYS1.CMDLIB byte for byte with the ones
+tso/lmod_link.py testlib put into the test library, which tso/lab/exec_test.py
+new-tmp ran. The first are assembled by IFOX00 on the target, the second
+by as370 on the host, and the link-edit order is the same, so the two must
 be identical.
 """
 import re
@@ -28,16 +40,16 @@ from mbt.jcl import jobcard  # noqa: E402
 import lmod_link as L  # noqa: E402
 
 SYSMOD = "ZMG0002"
-STREAM = Path(f"build/tso/{SYSMOD}.smp")
+XMIT = Path("build/tso/ZMG0002.xmit")
+PDS = "USERMOD.ZMG0002"
 OUT = Path("build/tso/lab")
-TESTLIB = "REXX370.TSO.LINKLIB"
 
 
-def submit(c, cfg, name, body, out):
+def submit(c, cfg, name, body, out, widths=True):
     jcl = jobcard(name, cfg.jes_jobclass, cfg.jes_msgclass,
                   f"{SYSMOD} INSTALL") + body
     long = [l for l in jcl.splitlines() if l.startswith("//") and len(l) > 71]
-    if long:
+    if long and widths:
         raise SystemExit("long cards: %r" % long)
     r = c.submit_jcl(jcl, timeout=900)
     sp = r.spool or ""
@@ -47,14 +59,13 @@ def submit(c, cfg, name, body, out):
     return sp
 
 
-def smp(c, cfg, name, stmt, out, ptfin=None):
-    extra = f"//HMASMP.SMPPTFIN DD DSN={ptfin},DISP=SHR\n" if ptfin else ""
+def smp(c, cfg, name, stmt, out):
     body = f"""
 //SMP     EXEC SMPAPP
 //HMASMP.LPALIB  DD DSN=SYS1.LPALIB,DISP=SHR
 //HMASMP.CMDLIB  DD DSN=SYS1.CMDLIB,DISP=SHR
 //HMASMP.AOST4   DD DSN=SYS1.AOST4,DISP=SHR
-{extra}//HMASMP.SMPCNTL DD *
+//HMASMP.SMPCNTL DD *
  {stmt}
 /*
 //
@@ -66,62 +77,72 @@ def smp(c, cfg, name, stmt, out, ptfin=None):
     return sp
 
 
-LINKLIST = ("SYS1.CMDLIB", "SYS1.LPALIB")
+LIBS = ("SYS1.CMDLIB", "SYS1.LPALIB")
 
 
 def extents(c):
-    """Extent count per target library. SYS1.CMDLIB is in the link list
-    and LPALIB is read at IPL; a new extent in either stays invisible
-    until the next IPL (knowledge: ZMG0002 reinstall, JOB01330/01332)."""
+    """Extent counts. SYS1.CMDLIB is in the link list: a new extent stays
+    invisible until the next IPL (JOB01330/01332 on MVSCE-LAB)."""
     out = {}
-    for ds in LINKLIST:
+    for ds in LIBS:
         r = [x for x in c.list_datasets(ds) if x.get("dsname") == ds][0]
         out[ds] = int(r["extx"])
+        print(f"  {ds}: {r['extx']} extent(s), {r.get('used')}% used")
     return out
 
 
-def backup(c, cfg, suffix="BACKUP"):
-    bk = f"{cfg.hlq}.{SYSMOD}.{suffix}"
-    if c.dataset_exists(bk):
-        raise SystemExit(f"{bk} exists - refusing to overwrite a backup")
+def member_cards(c, member):
+    """The cards of a member of USERMOD.ZMG0002 as they are on the target."""
+    text = c.read_member(PDS, member)
+    return [ln.rstrip() + "\n" for ln in text.splitlines()]
+
+
+def member_job(c, cfg, member, name, out):
+    """Submit a job member of USERMOD.ZMG0002. Its JCL cards are checked
+    by tso/usermod.py; the target's job card replaces the one in the
+    member."""
+    cards = member_cards(c, member)
+    if not cards[0].startswith("//ZMG02") or not cards[1].startswith("//  "):
+        raise SystemExit(f"unexpected JOB card in {PDS}({member}): "
+                         f"{cards[:2]!r}")
+    body = "\n" + "".join(cards[2:]).replace("YOUR.", cfg.hlq + ".")
+    sp = submit(c, cfg, name, body, out, widths=False)
+    for line in sp.splitlines():
+        if re.search(r"HMA\d{4}|^ZMG\d{4} |^MOD |IEF142I|IEW\d{3}[1-9]|"
+                     r"NO STATEMENTS FLAGGED|HIGHEST SEVERITY", line):
+            print("  ", line.rstrip()[:120])
+    return sp
+
+
+def upload(c, cfg):
+    """Upload the XMIT and RECEIVE it as USERMOD.ZMG0002 (a lab: an old
+    library of that name is replaced)."""
+    if not XMIT.exists():
+        raise SystemExit(f"{XMIT} missing: run python3 tso/usermod.py --xmit")
+    stage = f"{cfg.hlq}.ZMG0002.XMIT"
+    for dsn in (stage, PDS):
+        if c.dataset_exists(dsn):
+            c.delete_dataset(dsn)
+    c.create_dataset(stage, "PS", "FB", 80, 3120, ["TRK", 10, 5], "SYSDA")
+    c.upload_binary(stage, XMIT.read_bytes())
     body = f"""
-//LPA      EXEC PGM=IEBCOPY,REGION=4096K
-//SYSPRINT DD SYSOUT=*
-//SYSUT3   DD UNIT=SYSDA,SPACE=(CYL,(1,1))
-//SYSUT4   DD UNIT=SYSDA,SPACE=(CYL,(1,1))
-//LPA      DD DSN=SYS1.LPALIB,DISP=SHR
-//CMD      DD DSN=SYS1.CMDLIB,DISP=SHR
-//OUT      DD DSN={bk},DISP=(NEW,CATLG,DELETE),
-//            UNIT=SYSDA,SPACE=(TRK,(10,5,5)),
-//            DCB=(RECFM=U,BLKSIZE=19069,DSORG=PO)
-//SYSIN    DD *
-  COPY INDD=LPA,OUTDD=OUT
-  SELECT MEMBER=(IKJEFT01,IKJEFT0A)
-  COPY INDD=CMD,OUTDD=OUT
-  SELECT MEMBER=(EXEC,EX)
+//RECV     EXEC PGM=IKJEFT01,REGION=4096K
+//SYSTSPRT DD SYSOUT=*
+//SYSTSIN  DD *
+ RECEIVE INDSN('{stage}') -
+   DATASET('{PDS}')
 /*
 //
 """
-    sp = submit(c, cfg, "ZMGBKUP", body, "zmg_backup.spool")
+    sp = submit(c, cfg, "ZMGUPLD", body, "zmg_upload.spool")
     for line in sp.splitlines():
-        if "IEB154I" in line or "IEB147I" in line:
-            print("  ", line.strip())
-
-
-def receive(c, cfg):
-    ds = f"{cfg.hlq}.{SYSMOD}.SMPPTFIN"
-    if c.dataset_exists(ds):
-        c.delete_dataset(ds)
-    c.create_dataset(ds, "PS", "FB", 80, 3120, ["TRK", 5, 5], "SYSDA")
-    c.upload_binary(ds, STREAM.read_bytes())
-    smp(c, cfg, "ZMGRECV", f"RECEIVE SELECT({SYSMOD}) .",
-        "zmg_receive.spool", ptfin=ds)
-    members = [m if isinstance(m, str) else m.get("member")
-               for m in c.list_members("SYS1.SMPPTS")]
-    print(f"  SMPPTS({SYSMOD}) present: {SYSMOD in members}")
+        if re.search(r"IEF142I|IKJ|RECEIVE|Receive|restored", line):
+            print("  ", line.rstrip()[:110])
+    print("  members:", c.list_members(PDS))
 
 
 def verify(c, cfg):
+    lmods = (("IKJEFT01", "SYS1.LPALIB"), ("EXEC", "SYS1.CMDLIB"))
     body = f"""
 //SMPL    EXEC SMPAPP
 //SMPCNTL  DD  *
@@ -129,37 +150,51 @@ def verify(c, cfg):
  LIST CDS MOD(IKJEFT01,IKJEFTRX,IKJCT430,IKJCT437) .
  LIST CDS LMOD(IKJEFT01,EXEC) .
 /*
-//LPA      EXEC PGM=AMBLIST
+"""
+    for n, (name, lib) in enumerate(lmods):
+        for step, dsn in ((f"SMPB{n}", lib), (f"TEST{n}", L.TESTLIB)):
+            body += f"""//{step}    EXEC PGM=AMBLIST
 //SYSPRINT DD SYSOUT=*
-//SYSLIB   DD DSN=SYS1.LPALIB,DISP=SHR
+//SYSLIB   DD DSN={dsn},DISP=SHR
 //SYSIN    DD *
- LISTLOAD OUTPUT=MODLIST,MEMBER=IKJEFT01
+ LISTLOAD OUTPUT=MODLIST,MEMBER={name}
 /*
-//CMD      EXEC PGM=AMBLIST
+"""
+    body += """//IDR     EXEC PGM=AMBLIST
 //SYSPRINT DD SYSOUT=*
-//SYSLIB   DD DSN=SYS1.CMDLIB,DISP=SHR
+//LPA      DD DSN=SYS1.LPALIB,DISP=SHR
+//CMD      DD DSN=SYS1.CMDLIB,DISP=SHR
 //SYSIN    DD *
- LISTLOAD OUTPUT=MODLIST,MEMBER=EXEC
-/*
-//TST      EXEC PGM=AMBLIST
-//SYSPRINT DD SYSOUT=*
-//SYSLIB   DD DSN={TESTLIB},DISP=SHR
-//SYSIN    DD *
- LISTLOAD OUTPUT=MODLIST,MEMBER=(IKJEFT01,EXEC)
+ LISTIDR OUTPUT=ALL,DDN=LPA,MEMBER=IKJEFT01
+ LISTIDR OUTPUT=ALL,DDN=CMD,MEMBER=EXEC
 /*
 //
 """
     sp = submit(c, cfg, "ZMGVRFY", body, "zmg_verify.spool")
-    for line in sp.splitlines():
-        if re.search(r"^ZMG\d{4}|STATUS|RMID|LKED CONTROL|^\s+(ORDER|ALIAS|"
+    listing, idr = sp, ""
+    k = sp.rfind("LISTIDR OUTPUT=ALL,DDN=LPA")
+    if k >= 0:
+        listing, idr = sp[:k], sp[k:]
+    for line in listing.splitlines():
+        if re.search(r"^ZMG\d{4}|^\s+STATUS |RMID|LKED CONTROL|^\s+(ORDER|ALIAS|"
                      r"ENTRY|SETCODE|INCLUDE)|SYSTEM LIBRARY", line):
             print("  ", line.rstrip()[:110])
+    for line in idr.splitlines():
+        if SYSMOD in line:
+            print("   IDR:", " ".join(line.split())[:100])
     mods = {}
-    for p in sp.split("MEMBER NAME")[1:]:
+    for p in listing.split("MEMBER NAME")[1:]:
         mods.setdefault(p.split()[0], []).append(p)
     bad = 0
-    for name in ("IKJEFT01", "EXEC"):
-        smp_built, tested = mods[name][0], mods[name][-1]
+    for name, _ in lmods:
+        if len(mods.get(name, [])) != 2:
+            print(f"  {name}: {len(mods.get(name, []))} AMBLIST listing(s),"
+                  " need the SMP-built and the tested one: is the test"
+                  f" library there (tso/lmod_link.py testlib"
+                  f" {name.lower()})?")
+            bad += 1
+            continue
+        smp_built, tested = mods[name]
         a, b = L.text_image(smp_built), L.text_image(tested)
         diff = [o for o in set(a) | set(b) if a.get(o) != b.get(o)]
         print(f"  {name}: SMP-built {L.cesd(smp_built)}")
@@ -170,43 +205,67 @@ def verify(c, cfg):
     return 1 if bad else 0
 
 
+def do_upload(c, cfg):
+    upload(c, cfg)
+    return 0
+
+
+def do_receive(c, cfg):
+    member_job(c, cfg, "$INSTALL", "ZMGRECV", "zmg_receive.spool")
+    members = [m if isinstance(m, str) else m.get("member")
+               for m in c.list_members("SYS1.SMPPTS")]
+    print(f"  SMPPTS({SYSMOD}) present: {SYSMOD in members}")
+    return 0
+
+
+def do_job(c, cfg):
+    if len(sys.argv) < 3:
+        raise SystemExit("job MEMBER (one of ZMG02CK, ZMG02BK, ZMG02RS, ...)")
+    member = sys.argv[2]
+    member_job(c, cfg, member, f"ZMGJ{member[-4:]}", f"zmg_{member}.spool")
+    return 0
+
+
+def do_apply(c, cfg):
+    before = extents(c)
+    member_job(c, cfg, "ZMG02AP", "ZMGAPPLY", "zmg_apply.spool")
+    after = extents(c)
+    grew = [ds for ds in LIBS if after[ds] != before[ds]]
+    for ds in LIBS:
+        print(f"  {ds}: {before[ds]} -> {after[ds]} extent(s)")
+    grew = [ds for ds in grew if ds != "SYS1.LPALIB"]
+    for ds in grew:
+        print(f"!!! {ds} grew a new extent. Link-list extents are fixed at "
+              "IPL: a module written there fails LOAD with IEA703I 106-F "
+              "until the next IPL.")
+    return 1 if grew else 0
+
+
+def do_smp(c, cfg):
+    if len(sys.argv) < 3:
+        raise SystemExit("smp 'STATEMENT .'")
+    verb = sys.argv[2].split()[0]
+    smp(c, cfg, f"ZMG{verb[:5]}", sys.argv[2], f"zmg_{verb.lower()}.spool")
+    return 0
+
+
+STEPS = {
+    "upload": do_upload,
+    "job": do_job,
+    "receive": do_receive,
+    "apply": do_apply,
+    "verify": verify,
+    "smp": do_smp,
+}
+
+
 def main():
-    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    cfg, c = L.client()
-    if cmd == "backup":
-        backup(c, cfg, *(sys.argv[2:3] or ["BACKUP"]))
-    elif cmd in ("restorecheck", "restore", "rejectcheck", "reject"):
-        # Taking a level back out (to reinstall a rebuilt usermod under
-        # the same id on a test system): RESTORE relinks the affected
-        # load modules from the DLIB, REJECT then drops the SYSMOD so a
-        # new one of the same name can be received.
-        verb = cmd.replace("check", "").upper()
-        chk = " CHECK" if cmd.endswith("check") else ""
-        smp(c, cfg, f"ZMG{verb[:3]}{'C' if chk else ''}",
-            f"{verb} SELECT({SYSMOD}){chk} .", f"zmg_{cmd}.spool")
-    elif cmd == "receive":
-        receive(c, cfg)
-    elif cmd == "applycheck":
-        smp(c, cfg, "ZMGAPCK", f"APPLY SELECT({SYSMOD}) CHECK .",
-            "zmg_applycheck.spool")
-    elif cmd == "apply":
-        before = extents(c)
-        smp(c, cfg, "ZMGAPPLY", f"APPLY SELECT({SYSMOD}) .",
-            "zmg_apply.spool")
-        after = extents(c)
-        for ds in LINKLIST:
-            print(f"  {ds}: {before[ds]} -> {after[ds]} extent(s)")
-            if after[ds] != before[ds]:
-                print(f"!!! {ds} grew a new extent. Link-list extents are "
-                      "fixed at IPL: a module written there fails LOAD "
-                      "with IEA703I 106-F until the next IPL.")
-                return 1
-    elif cmd == "verify":
-        return verify(c, cfg)
-    else:
+    step = STEPS.get(sys.argv[1] if len(sys.argv) > 1 else "")
+    if step is None:
         print(__doc__)
         return 2
-    return 0
+    cfg, c = L.client()
+    return step(c, cfg)
 
 
 if __name__ == "__main__":

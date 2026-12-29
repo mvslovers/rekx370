@@ -773,8 +773,6 @@ LOADed once and may be deleted, IRXEXEC is loaded per call (#200, #239).
 
 **Open, in order:**
 
-- **#256** — IKJEFTRX can DELETE IRXINIT right after INITENVB, so a TSO
-  session keeps no IRXINIT code resident (IRXJCL already does, #299).
 - **#300** — the modules in the LPA. The link attributes are declared per
   module since mbt v2.1 (cc370#100): every installed module is `rent = true`
   and `reus = true` except IRXANCHR (`reus` only, its slot table is written by
@@ -783,6 +781,13 @@ LOADed once and may be deleted, IRXEXEC is loaded per call (#200, #239).
   tracks the routine's contract in SC28-1883-0); the
   assembler sources keep their storage in GETMAINed work areas or copy model
   DCBs there. Not yet done: running from the LPA itself.
+- Done: IKJEFTRX DELETEs IRXINIT right after INITENVB, so a TSO session
+  keeps no IRXINIT code resident (#256; IRXJCL already did, #299). Nothing
+  in an environment may point into IRXINIT: `TSTINPTR` searches IRXEXTE,
+  the control blocks, the work block and IRXANCHR for such an address and
+  runs an exec without IRXINIT. Measured under a batch TMP: 20 KB more
+  free storage, the largest free block 48 KB larger. The minimum REGION
+  of a one-line `%exec` is unchanged (460K, 4K steps).
 - Done: the default routines are load modules of their own (#255), and
   IRXJCL no longer carries a copy of the interpreter (#299), so IRXEXEC is
   the only installed module that does (IRXJCLD and IRX#HELO are lab

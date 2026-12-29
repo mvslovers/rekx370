@@ -344,6 +344,18 @@ needed for a *complete* REXX.
 > that is only in SYSPROC is no longer found there. The TSO path is unchanged.
 > TSTLOAD T12 covers it, green on the host and on MVS (JOB01335).
 
+> **2026-12-29 — ZMG0002 rebuilt for 1.0.0 (#349, #256).** The usermod now
+> ships as source, `USERMOD.ZMG0002`, like BREXX/370's ZMG0001: its jobs
+> assemble the four modules with IFOX00 and hand them to SMP. It contains the
+> age rule for environments (token, not slot number) and the operands of #331,
+> and IKJEFTRX DELETEs IRXINIT after INITENVB (#256, `TSTINPTR`). Checked on
+> throwaway TK5 Update 6 and MVS/CE 4.1.2 systems with the installed modules:
+> `exec_test.py` 27/27, `exec_args.py` 16/16, `envorder.py`, a foreground
+> session, the RESTORE, and the change from the earlier build. The number
+> stays ZMG0002, because no build of it was published. An installed earlier
+> build has to be RESTOREd first, and SMP does not say so. #247 and #330 are
+> planned for 1.1.0.
+
 > **2026-09-25 — Explicit EXEC forms; usermod ZMG0002 installed on MVSCE-LAB.**
 > EXEC now follows the TSO/E rules measured on z/OS. Implicit: SYSEXEC is
 > REXX, SYSPROC only with a REXX comment in line 1. Explicit
@@ -417,6 +429,7 @@ needed for a *complete* REXX.
 > authoritative module cut. Open in order: **#255** (default routines
 > `irxuid`/`irxmsgid`/`irxinout` as their own load modules, so IRXEXTE no longer
 > points into IRXINIT) and **#256** (IKJEFTRX deletes IRXINIT after INITENVB).
+> Both are done, see 2026-12-29 for #256.
 
 > ⚠️ **The state of this axis is not currently known.** The core
 > IRXINIT/IRXTERM/IRXANCHR/parameter-module work (WP-I1a-d) was marked done
