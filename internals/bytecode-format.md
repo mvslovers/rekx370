@@ -625,6 +625,8 @@ The following constructs cause `IRXBC_ERR_UNSUP` from the compiler:
 - `PARSE PULL` / `PARSE LINEIN` (`OP_PULL_FROM_QUEUE` stub raises `IRXBC_ERR_UNSUP` at runtime)
 - Semicolons as clause separators within a source line
 - Variable delimiter `(varname)` in PARSE templates
+- A `THEN` or `ELSE` with no instruction behind it: a syntax error, which the
+  compiler leaves to the token walk to raise
 
 These limitations are tracked as follow-up items for WP-BC-09+.
 
