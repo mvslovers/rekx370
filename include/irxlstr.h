@@ -7,10 +7,6 @@
 /*    routing every Lfx/Lfree through the per-environment storage    */
 /*    management replaceable routine.                                  */
 /*                                                                    */
-/*  - REXX type caching: extends Lstr.type with LINTEGER_TY and       */
-/*    LREAL_TY so _Lisnum() can return a cached answer on repeated    */
-/*    queries of the same (unmodified) string.                        */
-/*                                                                    */
 /*  - REXX numeric detection: _Lisnum() checks if a string is a       */
 /*    valid REXX number per SC28-1883-0 Chapter 6.                    */
 /*                                                                    */
@@ -26,22 +22,6 @@
 
 #include "irx.h"
 #include "lstring.h"
-
-/* ================================================================== */
-/*  Extended type tags for Lstr.type                                  */
-/*                                                                    */
-/*  lstring370 defines LSTRING_TY == 0 in <lstring.h>. The REXX       */
-/*  adapter extends this with cached numeric classifications.         */
-/*                                                                    */
-/*  IMPORTANT: cache validity. lstring370 does not reset Lstr.type    */
-/*  on mutation (Lscpy, Lcat, Lstrcpy, Lstrcat do not touch the       */
-/*  type field). Callers that mutate a string after classifying it    */
-/*  MUST manually reset s->type to LSTRING_TY before re-querying      */
-/*  _Lisnum() / irx_datatype().                                       */
-/* ================================================================== */
-
-#define LINTEGER_TY 1 /* validated as an integer literal          */
-#define LREAL_TY    2 /* validated as a real / exponent literal   */
 
 /* ================================================================== */
 /*  _Lisnum() result values                                           */
@@ -85,12 +65,8 @@ struct lstr_alloc *irx_lstr_init(struct envblock *envblock) asm("IRXLSINI");
  *   - digits [ . digits ] OR  . digits
  *   - Optional exponent  E [ + / - ] digits
  *
- * Returns LNUM_NOT_NUM, LNUM_INTEGER, or LNUM_REAL. On a successful
- * classification, caches the result in s->type (LINTEGER_TY or
- * LREAL_TY). On a failed classification, leaves s->type untouched.
- *
- * If s->type is already LINTEGER_TY or LREAL_TY on entry, returns
- * the cached value without re-scanning.
+ * Returns LNUM_NOT_NUM, LNUM_INTEGER, or LNUM_REAL. The text is
+ * scanned on every call; nothing is remembered in s.
  */
 int _Lisnum(PLstr s);
 

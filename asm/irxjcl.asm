@@ -453,7 +453,6 @@ MSGIO    TM    WROUTE,X'02'
          L     R1,WMSGL
          ST    R1,WLSTR+4         len
          ST    R1,WLSTR+8         maxlen
-         XC    WLSTR+12(4),WLSTR+12  type LSTRING_TY = 0
          LA    R1,RXFWRERR
          ST    R1,WCPL+0          (int function, PLstr, envblock *)
          LA    R1,WLSTR

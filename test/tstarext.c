@@ -57,7 +57,6 @@ static Lstr make_lstr(const char *cstr)
     s.pstr = (unsigned char *)(unsigned long)cstr;
     s.len = strlen(cstr);
     s.maxlen = s.len;
-    s.type = LSTRING_TY;
     return s;
 }
 

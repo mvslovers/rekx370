@@ -1197,7 +1197,6 @@ static int vm_set_sigl(struct irx_vpool *pool, struct irx_wkblk_int *wk,
     val.pstr = (unsigned char *)text;
     val.len = (size_t)i32toa((int32_t)e->line, text);
     val.maxlen = val.len;
-    val.type = LSTRING_TY;
     return vpool_set_buf(pool, "SIGL", 4, &val, 0, 0);
 }
 
@@ -1210,7 +1209,6 @@ static int vm_set_rc(struct irx_vpool *pool, int32_t rc)
     val.pstr = (unsigned char *)text;
     val.len = (size_t)i32toa(rc, text);
     val.maxlen = val.len;
-    val.type = LSTRING_TY;
     return vpool_set_buf(pool, "RC", 2, &val, 0, 0);
 }
 
@@ -1537,7 +1535,6 @@ int irx_bc_execute(struct envblock *envblock,
         }
         memcpy(la[0].pstr, args, (size_t)args_len);
         la[0].len = (size_t)args_len;
-        la[0].type = LSTRING_TY;
         le[0] = 1;
         top_args = la;
         top_arg_exists = le;

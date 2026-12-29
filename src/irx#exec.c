@@ -689,7 +689,6 @@ int irx_exec_run(const char *source, int source_len,
         }
         memcpy(la[0].pstr, args, (size_t)args_len);
         la[0].len = (size_t)args_len;
-        la[0].type = LSTRING_TY;
         le[0] = 1;
         parser.call_args = la;
         parser.call_arg_exists = le;

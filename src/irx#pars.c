@@ -50,7 +50,6 @@ static int lstr_set_bytes(struct lstr_alloc *a, PLstr s,
         memcpy(s->pstr, buf, len);
     }
     s->len = len;
-    s->type = LSTRING_TY; /* invalidate any cached numeric type */
     return LSTR_OK;
 }
 
@@ -2318,7 +2317,6 @@ static int kw_procedure(struct irx_parser *p)
                         memcpy(ename.pstr, ival.pstr + wstart,
                                wend - wstart);
                         ename.len = wend - wstart;
-                        ename.type = LSTRING_TY;
                         upper_bytes(ename.pstr, ename.len);
 
                         el = ename.len;
@@ -2440,7 +2438,6 @@ static int arg_assign_words(struct irx_parser *p,
             }
             memcpy(val.pstr, src + wstart, vlen);
             val.len = vlen;
-            val.type = LSTRING_TY;
             upper_bytes(val.pstr, vlen);
         }
 
@@ -2861,7 +2858,6 @@ static int parse_assign_segment(struct irx_parser *p,
             }
             memcpy(val.pstr, src + wstart, vlen);
             val.len = vlen;
-            val.type = LSTRING_TY;
         }
 
         rc = lstr_set_bytes(p->alloc, &key,
@@ -3668,7 +3664,6 @@ static int kw_parse(struct irx_parser *p)
         memcpy(upper_copy.pstr, source_str.pstr, source_str.len);
         upper_bytes(upper_copy.pstr, source_str.len);
         upper_copy.len = source_str.len;
-        upper_copy.type = LSTRING_TY;
     }
 
     /* Process comma-separated templates. */
@@ -3707,7 +3702,6 @@ static int kw_parse(struct irx_parser *p)
                 memcpy(upper_copy.pstr, raw_src, raw_len);
                 upper_bytes(upper_copy.pstr, raw_len);
                 upper_copy.len = raw_len;
-                upper_copy.type = LSTRING_TY;
                 use_src = upper_copy.pstr;
                 use_len = upper_copy.len;
             }

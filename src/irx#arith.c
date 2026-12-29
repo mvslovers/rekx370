@@ -526,7 +526,6 @@ static int num_to_lstr(struct envblock *env, const struct irx_number *n,
             memcpy(result->pstr, buf, (size_t)slen);
         }
         result->len = (size_t)slen;
-        result->type = LSTRING_TY;
     }
 
     irxstor(RXSMFRE, maxbuf, &pbuf, env);
@@ -1821,7 +1820,6 @@ int irx_arith_trunc(struct envblock *env, PLstr in, long decimals,
             memcpy(result->pstr, buf, (size_t)slen);
         }
         result->len = (size_t)slen;
-        result->type = LSTRING_TY;
     }
 
     irxstor(RXSMFRE, maxbuf, &pbuf, env);
@@ -2311,7 +2309,6 @@ int irx_arith_format(struct envblock *env, PLstr in,
             memcpy(result->pstr, buf, (size_t)pos);
         }
         result->len = (size_t)pos;
-        result->type = LSTRING_TY;
     }
 
     {

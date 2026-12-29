@@ -62,7 +62,6 @@ static int long_to_lstr(struct lstr_alloc *a, PLstr dst, long v)
         memcpy(dst->pstr, buf, (size_t)n);
     }
     dst->len = (size_t)n;
-    dst->type = LSTRING_TY;
     return LSTR_OK;
 }
 
@@ -88,7 +87,6 @@ static int set_one(struct lstr_alloc *a, PLstr s, unsigned char c)
     }
     s->pstr[0] = c;
     s->len = 1;
-    s->type = LSTRING_TY;
     return LSTR_OK;
 }
 
@@ -440,7 +438,6 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
             memset(result->pstr, (unsigned char)pad, width);
         }
         result->len = width;
-        result->type = LSTRING_TY;
         Lfree(p->alloc, &spaced);
         return IRXPARS_OK;
     }
@@ -455,7 +452,6 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
         }
         memcpy(result->pstr, spaced.pstr, width);
         result->len = width;
-        result->type = LSTRING_TY;
         Lfree(p->alloc, &spaced);
         return IRXPARS_OK;
     }
@@ -486,7 +482,6 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
         memcpy(result->pstr, spaced.pstr, spaced.len);
         memset(result->pstr + spaced.len, (unsigned char)pad, extra);
         result->len = width;
-        result->type = LSTRING_TY;
         Lfree(p->alloc, &spaced);
         return IRXPARS_OK;
     }
@@ -516,7 +511,6 @@ static int bif_justify(struct irx_parser *p, int argc, PLstr *argv,
     }
 
     result->len = width;
-    result->type = LSTRING_TY;
     Lfree(p->alloc, &spaced);
     return IRXPARS_OK;
 }
@@ -573,7 +567,6 @@ static int bif_insert(struct irx_parser *p, int argc, PLstr *argv,
         memset(ins_trim.pstr + ins->len, (unsigned char)pad,
                actual_len - ins->len);
         ins_trim.len = actual_len;
-        ins_trim.type = LSTRING_TY;
     }
     else if (actual_len < ins->len)
     {
@@ -585,7 +578,6 @@ static int bif_insert(struct irx_parser *p, int argc, PLstr *argv,
         }
         memcpy(ins_trim.pstr, ins->pstr, actual_len);
         ins_trim.len = actual_len;
-        ins_trim.type = LSTRING_TY;
     }
     else
     {
@@ -658,7 +650,6 @@ static int bif_overlay(struct irx_parser *p, int argc, PLstr *argv,
                    actual_len - copy);
         }
         ins_trim.len = actual_len;
-        ins_trim.type = LSTRING_TY;
     }
     else
     {
@@ -872,7 +863,6 @@ static int bif_xrange(struct irx_parser *p, int argc, PLstr *argv,
         c++;
     }
     result->len = n;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -1046,7 +1036,6 @@ static int normalize_preserve(struct irx_parser *p, PLstr in, PLstr out,
     zero.pstr = &zero_byte;
     zero.len = 1;
     zero.maxlen = 1;
-    zero.type = LSTRING_TY;
 
     int rc = irx_arith_op(p->envblock, in, &zero, ARITH_ADD, out);
     if (rc == IRXPARS_SYNTAX)
@@ -1146,7 +1135,6 @@ static int bif_sign(struct irx_parser *p, int argc, PLstr *argv,
     zero.pstr = &zero_byte;
     zero.len = 1;
     zero.maxlen = 1;
-    zero.type = LSTRING_TY;
 
     int cmp = 0;
     int rc = irx_arith_compare(p->envblock, argv[0], &zero, &cmp);
@@ -1479,7 +1467,6 @@ static int bif_c2x(struct irx_parser *p, int argc, PLstr *argv,
         result->pstr[2 * i + 1] = hex_char(b & 0x0F);
     }
     result->len = out_len;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -1533,7 +1520,6 @@ static int bif_x2c(struct irx_parser *p, int argc, PLstr *argv,
         }
     }
     result->len = out_len;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -1588,7 +1574,6 @@ static int bif_b2x(struct irx_parser *p, int argc, PLstr *argv,
         }
     }
     result->len = out_len;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -1638,7 +1623,6 @@ static int bif_x2b(struct irx_parser *p, int argc, PLstr *argv,
         }
     }
     result->len = out_len;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -2278,7 +2262,6 @@ static int bif_d2c(struct irx_parser *p, int argc, PLstr *argv,
         if (lrc == LSTR_OK)
         {
             result->len = 0;
-            result->type = LSTRING_TY;
         }
         return translate_lstr_rc(lrc);
     }
@@ -2347,7 +2330,6 @@ static int bif_d2c(struct irx_parser *p, int argc, PLstr *argv,
         memcpy(result->pstr, buf + emit_start, (size_t)emit_len);
     }
     result->len = (size_t)emit_len;
-    result->type = LSTRING_TY;
 
     {
         void *p1 = buf;
@@ -2378,7 +2360,6 @@ static int bif_d2x(struct irx_parser *p, int argc, PLstr *argv,
         if (lrc == LSTR_OK)
         {
             result->len = 0;
-            result->type = LSTRING_TY;
         }
         return translate_lstr_rc(lrc);
     }
@@ -2480,7 +2461,6 @@ static int bif_d2x(struct irx_parser *p, int argc, PLstr *argv,
             memcpy(result->pstr, hex_buf + emit_start, (size_t)emit_len);
         }
         result->len = (size_t)emit_len;
-        result->type = LSTRING_TY;
     }
 
     {
@@ -2520,7 +2500,6 @@ static int lit_to_lstr(struct lstr_alloc *a, PLstr dst, const char *s)
         memcpy(dst->pstr, s, n);
     }
     dst->len = n;
-    dst->type = LSTRING_TY;
     return LSTR_OK;
 }
 
@@ -2556,9 +2535,8 @@ static int bif_datatype(struct irx_parser *p, int argc, PLstr *argv,
                 break;
             case 'W':
                 /* Whole number: classify must come back INTEGER (no
-                 * fractional part, no exponent). _Lisnum() caches the
-                 * classification, keeping the check in sync with the
-                 * parser and arithmetic engine. */
+                 * fractional part, no exponent). _Lisnum() is the same
+                 * check the parser and the arithmetic engine use. */
                 match = (_Lisnum(str) == LNUM_INTEGER);
                 break;
             case 'S':
@@ -2619,7 +2597,6 @@ static int upper_copy_to_key(struct irx_parser *p, PLstr src,
     out_key->pstr = dst;
     out_key->len = src->len;
     out_key->maxlen = src->len;
-    out_key->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -2749,7 +2726,6 @@ static int bif_userid(struct irx_parser *p, int argc, PLstr *argv,
     }
     memcpy(result->pstr, buf, len);
     result->len = len;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -2848,7 +2824,6 @@ static int bif_value(struct irx_parser *p, int argc, PLstr *argv,
     if (lrc == LSTR_OK)
     {
         result->len = (vrc == VPOOL_OK) ? old.len : key.len;
-        result->type = LSTRING_TY;
     }
     Lfree(p->alloc, &old);
 
@@ -3004,7 +2979,6 @@ static int bif_sourceline(struct irx_parser *p, int argc, PLstr *argv,
         memcpy(result->pstr, src + line_start, line_len);
     }
     result->len = line_len;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -3336,7 +3310,6 @@ static int bif_time(struct irx_parser *p, int argc, PLstr *argv, PLstr result)
     }
     memcpy(result->pstr, buf, (size_t)n);
     result->len = (size_t)n;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -3452,7 +3425,6 @@ static int bif_date(struct irx_parser *p, int argc, PLstr *argv, PLstr result)
     }
     memcpy(result->pstr, buf, (size_t)n);
     result->len = (size_t)n;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 
@@ -3567,7 +3539,6 @@ static int bif_trace(struct irx_parser *p, int argc, PLstr *argv,
     }
     memcpy(result->pstr, buf, (size_t)len);
     result->len = (size_t)len;
-    result->type = LSTRING_TY;
     return IRXPARS_OK;
 }
 

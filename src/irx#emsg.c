@@ -64,7 +64,6 @@ static void emsg_io(struct envblock *env, int function, char *buf, int len)
     ls.pstr = (unsigned char *)buf;
     ls.len = (size_t)len;
     ls.maxlen = (size_t)len;
-    ls.type = LSTRING_TY;
     ((emsg_io_fn)exte->io_routine)(function, &ls, env);
 }
 

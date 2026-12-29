@@ -88,7 +88,6 @@ static void jcl_line(struct envblock *env, char *text, int len)
     ls.pstr = (unsigned char *)text;
     ls.len = (size_t)len;
     ls.maxlen = (size_t)len;
-    ls.type = LSTRING_TY;
     ((int (*)(int, PLstr, struct envblock *))exte->io_routine)(RXFWRITE,
                                                                &ls, env);
 }
