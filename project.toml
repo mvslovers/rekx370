@@ -38,10 +38,10 @@ replace = { "asm/istso.asm" = "src/irx#env.c", "asm/putlin.asm" = "src/irx#putl.
 
 # crent370 is provided by the cc370 sysroot (libc370) in v2, so it is no
 # longer a declared dependency (same as the ufsd/ftpd v2 migrations).
-# lstring370 is staged via .mbt/deps (local path override until it ships a
-# v2 -lib.tar.gz release).
+# lstring370 comes from its release and is staged in .mbt/deps. The upper
+# bound is there because a new major version may rename the API again.
 [dependencies]
-"mvslovers/lstring370" = ">=1.0.0-dev"
+"mvslovers/lstring370" = ">=1.0.0,<2.0.0"
 
 [release]
 version_files = ["VERSION"]
