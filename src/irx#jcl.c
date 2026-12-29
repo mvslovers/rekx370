@@ -84,12 +84,12 @@ static void jcl_line(struct envblock *env, char *text, int len)
     {
         return;
     }
-    Lstr ls;
-    ls.pstr = (unsigned char *)text;
+    lstr_t ls;
+    ls.data = (unsigned char *)text;
     ls.len = (size_t)len;
-    ls.maxlen = (size_t)len;
-    ((int (*)(int, PLstr, struct envblock *))exte->io_routine)(RXFWRITE,
-                                                               &ls, env);
+    ls.cap = (size_t)len;
+    ((int (*)(int, lstr_t *, struct envblock *))exte->io_routine)(RXFWRITE,
+                                                                  &ls, env);
 }
 
 /* Bytecode path diagnostic (REXX370_BCDEBUG=1): the "[bc] exec=N

@@ -42,7 +42,7 @@
 #include "irxfunc.h"
 #include "irxio.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;

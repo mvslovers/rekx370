@@ -24,8 +24,8 @@
 #include "irx.h"
 #include "irxtokn.h"
 #include "irxvpool.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 /* ================================================================== */
 /*  Constants                                                         */
@@ -98,10 +98,10 @@ struct irx_parser
     int tok_pos;              /* cursor                      */
 
     struct irx_vpool *vpool;   /* variable scope              */
-    struct lstr_alloc *alloc;  /* allocator for Lstr          */
+    struct lstr_alloc *alloc;  /* allocator for lstr_t        */
     struct envblock *envblock; /* owning environment          */
 
-    Lstr result; /* last expression result      */
+    lstr_t result; /* last expression result      */
 
     int error_code; /* IRXPARS_*                   */
     int error_line; /* source line of the error    */
@@ -117,7 +117,7 @@ struct irx_parser
      * is a parallel array where 1 = argument was passed, 0 = omitted.
      * Both arrays are heap-allocated (IRX_MAX_ARGS elements each).
      * NULL when no CALL is active (top-level or no args passed). */
-    Lstr *call_args;      /* current subroutine argument values      */
+    lstr_t *call_args;    /* current subroutine argument values      */
     int *call_arg_exists; /* 1=passed, 0=omitted (per argument)      */
     int call_argc;        /* number of argument positions            */
 
@@ -147,7 +147,7 @@ struct irx_keyword
 /* ================================================================== */
 
 typedef int (*irx_bif_fn)(struct irx_parser *p,
-                          int argc, PLstr *argv, PLstr result);
+                          int argc, lstr_t **argv, lstr_t *result);
 
 struct irx_bif
 {
@@ -167,7 +167,7 @@ struct irx_bif
 
 /* Initialise a parser context. Does NOT take ownership of tokens or
  * vpool; the caller is responsible for their lifetime. The result
- * Lstr inside the context is zero-initialised and grown on demand. */
+ * lstr_t inside the context is zero-initialised and grown on demand. */
 int irx_pars_init(struct irx_parser *p,
                   struct irx_token *tokens, int tok_count,
                   struct irx_vpool *vpool,
@@ -175,7 +175,7 @@ int irx_pars_init(struct irx_parser *p,
                   struct envblock *envblock) asm("IRXPARIN");
 
 /* Release allocator-backed memory owned by the context (the result
- * Lstr). Safe to call on a zero-initialised context. */
+ * lstr_t). Safe to call on a zero-initialised context. */
 void irx_pars_cleanup(struct irx_parser *p) asm("IRXPARCL");
 
 /* Top-level clause loop. Processes every clause in the token stream
@@ -187,13 +187,13 @@ int irx_pars_run(struct irx_parser *p) asm("IRXPARRN");
  * depth 0. Used both internally and by higher-level instructions
  * (SAY, IF, WHILE, etc.) in later work packages. */
 int irx_pars_eval_expr(struct irx_parser *p,
-                       PLstr out) asm("IRXPAREV");
+                       lstr_t *out) asm("IRXPAREV");
 
 /* ARG() BIF handler. Lives in the parser because it reads the
  * parser-private call_args / call_argc fields. Resolved through
  * irx_bif_find_local() in src/irx#bifs.c. */
-int irx_pars_bif_arg(struct irx_parser *p, int argc, PLstr *argv,
-                     PLstr result) asm("IRXPARBA");
+int irx_pars_bif_arg(struct irx_parser *p, int argc, lstr_t **argv,
+                     lstr_t *result) asm("IRXPARBA");
 
 /* True when the C stack has less than IRX_STACK_MARGIN left before the
  * environment's wkbi_stack_end (#296).  Always false off MVS, and when

@@ -34,8 +34,8 @@
 #include "irxtokn.h"
 #include "irxvpool.h"
 #include "irxwkblk.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -131,32 +131,32 @@ static int run_src(struct fixture *f, const char *src)
 
 static int var_eq(struct fixture *f, const char *name, const char *want)
 {
-    Lstr key;
-    Lstr val;
+    lstr_t key;
+    lstr_t val;
     int rc;
     int eq;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(f->alloc, &key, name);
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(f->alloc, &key, name);
 
     rc = vpool_get(f->pool, &key, &val);
     if (rc != VPOOL_OK)
     {
-        Lfree(f->alloc, &key);
-        Lfree(f->alloc, &val);
+        lstr_free(f->alloc, &key);
+        lstr_free(f->alloc, &val);
         return 0;
     }
 
     size_t wl = strlen(want);
-    eq = (val.len == wl) && (memcmp(val.pstr, want, wl) == 0);
+    eq = (val.len == wl) && (memcmp(val.data, want, wl) == 0);
     if (!eq)
     {
         printf("    %s = '%.*s' (expected '%s')\n",
-               name, (int)val.len, (const char *)val.pstr, want);
+               name, (int)val.len, (const char *)val.data, want);
     }
-    Lfree(f->alloc, &key);
-    Lfree(f->alloc, &val);
+    lstr_free(f->alloc, &key);
+    lstr_free(f->alloc, &val);
     return eq;
 }
 
@@ -570,11 +570,11 @@ static void test_phase_c_numeric(void)
             rc = run_src(&fx, "y = RANDOM(1,10)\n");
             CHECK(rc == IRXPARS_OK, "AC-C6 RANDOM(1,10) OK after seed");
 
-            Lstr key;
-            Lstr val;
-            Lzeroinit(&key);
-            Lzeroinit(&val);
-            Lscpy(fx.alloc, &key, "Y");
+            lstr_t key;
+            lstr_t val;
+            lstr_init(&key);
+            lstr_init(&val);
+            lstr_set_cstr(fx.alloc, &key, "Y");
             int vpool_rc = vpool_get(fx.pool, &key, &val);
             int in_range = 0;
             if (vpool_rc == VPOOL_OK && val.len > 0)
@@ -584,7 +584,7 @@ static void test_phase_c_numeric(void)
                 int parse_ok = 1;
                 for (i = 0; i < val.len; i++)
                 {
-                    unsigned char c = val.pstr[i];
+                    unsigned char c = val.data[i];
                     if (c < (unsigned char)'0' || c > (unsigned char)'9')
                     {
                         parse_ok = 0;
@@ -595,8 +595,8 @@ static void test_phase_c_numeric(void)
                 in_range = parse_ok && (n >= 1 && n <= 10);
             }
             CHECK(in_range, "AC-C6 RANDOM(1,10) result in [1,10]");
-            Lfree(fx.alloc, &key);
-            Lfree(fx.alloc, &val);
+            lstr_free(fx.alloc, &key);
+            lstr_free(fx.alloc, &val);
             fixture_close(&fx);
         }
     }
@@ -604,7 +604,7 @@ static void test_phase_c_numeric(void)
     /* Seeded RANDOM is deterministic: same seed → same sequence across
      * two independent environments. Sequential fixture open/close so
      * that a late fixture_open failure never leaves an un-paired
-     * fixture_close or a skipped Lfree. */
+     * fixture_close or a skipped lstr_free. */
     {
         struct fixture fa;
         struct fixture fb;
@@ -627,20 +627,20 @@ static void test_phase_c_numeric(void)
                     "r = RANDOM(,,42)\n"
                     "x = RANDOM(0,100000)\n");
 
-            Lstr key;
-            Lstr va;
-            Lstr vb;
-            Lzeroinit(&key);
-            Lzeroinit(&va);
-            Lzeroinit(&vb);
-            Lscpy(fa.alloc, &key, "X");
+            lstr_t key;
+            lstr_t va;
+            lstr_t vb;
+            lstr_init(&key);
+            lstr_init(&va);
+            lstr_init(&vb);
+            lstr_set_cstr(fa.alloc, &key, "X");
             vpool_get(fa.pool, &key, &va);
             vpool_get(fb.pool, &key, &vb);
             int ok = (va.len == vb.len) && (va.len > 0) &&
-                     (memcmp(va.pstr, vb.pstr, va.len) == 0);
-            Lfree(fa.alloc, &key);
-            Lfree(fa.alloc, &va);
-            Lfree(fb.alloc, &vb);
+                     (memcmp(va.data, vb.data, va.len) == 0);
+            lstr_free(fa.alloc, &key);
+            lstr_free(fa.alloc, &va);
+            lstr_free(fb.alloc, &vb);
             fixture_close(&fa);
             fixture_close(&fb);
             CHECK(ok, "RANDOM reproducible across seeded envs");
@@ -669,11 +669,11 @@ static void test_phase_c_numeric(void)
             for (k = 0; k < 100 && !saw_high; k++)
             {
                 run_src(&fx, "x = RANDOM(0,100000)\n");
-                Lstr key;
-                Lstr val;
-                Lzeroinit(&key);
-                Lzeroinit(&val);
-                Lscpy(fx.alloc, &key, "X");
+                lstr_t key;
+                lstr_t val;
+                lstr_init(&key);
+                lstr_init(&val);
+                lstr_set_cstr(fx.alloc, &key, "X");
                 if (vpool_get(fx.pool, &key, &val) == VPOOL_OK &&
                     val.len > 0)
                 {
@@ -682,7 +682,7 @@ static void test_phase_c_numeric(void)
                     int parse_ok = 1;
                     for (i = 0; i < val.len; i++)
                     {
-                        unsigned char c = val.pstr[i];
+                        unsigned char c = val.data[i];
                         if (c < (unsigned char)'0' ||
                             c > (unsigned char)'9')
                         {
@@ -696,8 +696,8 @@ static void test_phase_c_numeric(void)
                         saw_high = 1;
                     }
                 }
-                Lfree(fx.alloc, &key);
-                Lfree(fx.alloc, &val);
+                lstr_free(fx.alloc, &key);
+                lstr_free(fx.alloc, &val);
             }
             CHECK(saw_high,
                   "RANDOM(0,100000) reaches values > 50000 "
@@ -773,11 +773,11 @@ static void test_phase_c_edges(void)
         {
             int rc = run_src(&fx, "r = RANDOM(,,7)\nx = RANDOM(5)\n");
             CHECK(rc == IRXPARS_OK, "RANDOM(5) with seed OK");
-            Lstr key;
-            Lstr val;
-            Lzeroinit(&key);
-            Lzeroinit(&val);
-            Lscpy(fx.alloc, &key, "X");
+            lstr_t key;
+            lstr_t val;
+            lstr_init(&key);
+            lstr_init(&val);
+            lstr_set_cstr(fx.alloc, &key, "X");
             int in_range = 0;
             if (vpool_get(fx.pool, &key, &val) == VPOOL_OK && val.len > 0)
             {
@@ -786,7 +786,7 @@ static void test_phase_c_edges(void)
                 int parse_ok = 1;
                 for (i = 0; i < val.len; i++)
                 {
-                    unsigned char c = val.pstr[i];
+                    unsigned char c = val.data[i];
                     if (c < (unsigned char)'0' || c > (unsigned char)'9')
                     {
                         parse_ok = 0;
@@ -797,8 +797,8 @@ static void test_phase_c_edges(void)
                 in_range = parse_ok && (n >= 5 && n <= 999);
             }
             CHECK(in_range, "RANDOM(5) result in [5,999]");
-            Lfree(fx.alloc, &key);
-            Lfree(fx.alloc, &val);
+            lstr_free(fx.alloc, &key);
+            lstr_free(fx.alloc, &val);
             fixture_close(&fx);
         }
     }
@@ -1372,25 +1372,25 @@ static void errortext_check_nonempty(int code)
         return;
     }
 
-    Lstr key;
-    Lstr val;
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(fx.alloc, &key, "X");
+    lstr_t key;
+    lstr_t val;
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(fx.alloc, &key, "X");
     int vrc = vpool_get(fx.pool, &key, &val);
     int ok = (vrc == VPOOL_OK) &&
-             looks_non_numeric_text((const char *)val.pstr, val.len);
+             looks_non_numeric_text((const char *)val.data, val.len);
     if (!ok)
     {
         printf("    ERRORTEXT(%d) = '%.*s'\n",
-               code, (int)val.len, (const char *)val.pstr);
+               code, (int)val.len, (const char *)val.data);
     }
     char label[64];
     snprintf(label, sizeof(label),
              "ERRORTEXT(%d) non-empty non-numeric", code);
     CHECK(ok, label);
-    Lfree(fx.alloc, &key);
-    Lfree(fx.alloc, &val);
+    lstr_free(fx.alloc, &key);
+    lstr_free(fx.alloc, &val);
     fixture_close(&fx);
 }
 
@@ -1462,11 +1462,11 @@ static void test_phase_f_userid(void)
         return;
     }
 
-    Lstr key;
-    Lstr val;
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(fx.alloc, &key, "X");
+    lstr_t key;
+    lstr_t val;
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(fx.alloc, &key, "X");
     int vrc = vpool_get(fx.pool, &key, &val);
     int non_empty = (vrc == VPOOL_OK) && val.len > 0;
     int non_blank = 0;
@@ -1474,7 +1474,7 @@ static void test_phase_f_userid(void)
     {
         for (size_t i = 0; i < val.len; i++)
         {
-            if (val.pstr[i] != ' ')
+            if (val.data[i] != ' ')
             {
                 non_blank = 1;
                 break;
@@ -1484,11 +1484,11 @@ static void test_phase_f_userid(void)
     if (!non_empty || !non_blank)
     {
         printf("    USERID = '%.*s' (len=%d)\n",
-               (int)val.len, (const char *)val.pstr, (int)val.len);
+               (int)val.len, (const char *)val.data, (int)val.len);
     }
     CHECK(non_empty && non_blank, "AC-F1 USERID() non-empty non-blank");
-    Lfree(fx.alloc, &key);
-    Lfree(fx.alloc, &val);
+    lstr_free(fx.alloc, &key);
+    lstr_free(fx.alloc, &val);
     fixture_close(&fx);
 }
 
@@ -1994,6 +1994,62 @@ static void test_cps03_address(void)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/*  Results too large for storage                                     */
+/*                                                                    */
+/*  Each count or position asks for more than the size of a result    */
+/*  may be; some of them wrap a 32-bit size_t.  The exec must end    */
+/*  with an error, not with an abend.  The bytecode path records      */
+/*  SYNTAX 5; the token walk records no condition for a BIF that     */
+/*  runs out of storage.                                              */
+/* ------------------------------------------------------------------ */
+
+static void test_too_large(void)
+{
+    static const char *const calls[] = {
+        "x = copies('abcd', 1073741825)",
+        "x = space('a b c d e', 1073741825)",
+        "x = insert('x', 'abc', 2147483647)",
+        "x = overlay('x', 'abc', 2147483647)"};
+
+    printf("\n--- results too large for storage ---\n");
+
+    for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); i++)
+    {
+        for (int bytecode = 0; bytecode <= 1; bytecode++)
+        {
+            struct envblock *env = NULL;
+            int exit_rc = 0;
+            char label[80];
+
+            if (irxinit(NULL, &env) != 0)
+            {
+                CHECK(0, "irxinit");
+                return;
+            }
+            struct irx_wkblk_int *wk =
+                (struct irx_wkblk_int *)env->envblock_workblok_ext;
+            wk->wkbi_use_bytecode = bytecode;
+
+            int rc = irx_exec_run(calls[i], (int)strlen(calls[i]), NULL, 0,
+                                  &exit_rc, env);
+            int cond = wk->wkbi_last_condition != NULL
+                           ? wk->wkbi_last_condition->code
+                           : 0;
+            int ok = rc != 0 && (!bytecode || cond == SYNTAX_STORAGE);
+
+            snprintf(label, sizeof(label), "%s %s", bytecode ? "BC" : "TW",
+                     calls[i]);
+            CHECK(ok, label);
+            if (!ok)
+            {
+                printf("    rc=%d cond=%d\n", rc, cond);
+            }
+            irxterm(env);
+        }
+    }
+}
+
 int main(void)
 {
     printf("=== WP-21a + WP-21b Phase C+D+E+F: BIFs ===\n");
@@ -2023,6 +2079,7 @@ int main(void)
     test_error_paths();
     test_find_phrase_cap();
     test_cps03_address();
+    test_too_large();
 
     printf("\n=== %d/%d passed (%d failed) ===\n",
            tests_passed, tests_run, tests_failed);

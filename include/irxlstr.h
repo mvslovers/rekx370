@@ -4,7 +4,7 @@
 /*  Thin layer that bridges lstring370 into the REXX interpreter:     */
 /*                                                                    */
 /*  - Allocator bridge: injects irxstor as the lstring370 allocator,  */
-/*    routing every Lfx/Lfree through the per-environment storage    */
+/*    routing every lstr_reserve/lstr_free through the per-environment storage */
 /*    management replaceable routine.                                  */
 /*                                                                    */
 /*  - REXX numeric detection: _Lisnum() checks if a string is a       */
@@ -21,7 +21,7 @@
 #define IRXLSTR_H
 
 #include "irx.h"
-#include "lstring.h"
+#include "lstr.h"
 
 /* ================================================================== */
 /*  _Lisnum() result values                                           */
@@ -68,12 +68,12 @@ struct lstr_alloc *irx_lstr_init(struct envblock *envblock) asm("IRXLSINI");
  * Returns LNUM_NOT_NUM, LNUM_INTEGER, or LNUM_REAL. The text is
  * scanned on every call; nothing is remembered in s.
  */
-int _Lisnum(PLstr s);
+int _Lisnum(lstr_t *s);
 
 /* The integer part of the number s as a C long, for loop counts and the
  * other places that need one. Returns 1, or 0 if s is not a number or is
  * too long to be read. */
-int irx_lstr_to_long(PLstr s, long *out) asm("IRXLTOL");
+int irx_lstr_to_long(lstr_t *s, long *out) asm("IRXLTOL");
 
 /* REXX DATATYPE(string [, type]) built-in.
  *
@@ -96,6 +96,6 @@ int irx_lstr_to_long(PLstr s, long *out) asm("IRXLTOL");
  * `digits` is the current NUMERIC DIGITS; only 'W' looks at it. The null
  * string is accepted by 'X' only. Unknown option characters return 0.
  */
-int irx_datatype(PLstr s, char option, int digits);
+int irx_datatype(lstr_t *s, char option, int digits);
 
 #endif /* IRXLSTR_H */

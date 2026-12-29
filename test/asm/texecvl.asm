@@ -19,11 +19,11 @@
 *    the wkblk now lives in envblock_workblok_ext (+0x18).
 *
 *    Bug B (the ticket): with the wkblk attached the exec runs, and a
-*    real exec's recursive-descent compile + VM + Lstr chain nests far
-*    past the 8 KB WPOOL (measured ~16.2 KB high-water for the modest
-*    nested expression below).  The PDPPRLG bump-allocator runs past
-*    WPOOL, corrupts adjacent GETMAIN storage and ABENDs S0C4.  Fixed
-*    by enlarging WPOOL to 64 KB in all four wrappers.
+*    real exec's recursive-descent compile + VM + lstr_t chain nests
+*    far past the 8 KB WPOOL (measured ~16.2 KB high-water for the
+*    modest nested expression below).  The PDPPRLG bump-allocator runs
+*    past WPOOL, corrupts adjacent GETMAIN storage and ABENDs S0C4.
+*    Fixed by enlarging WPOOL to 64 KB in all four wrappers.
 *
 *  RED (either bug present): RC=20 or ABEND S0C4.  GREEN (both fixed):
 *  the exec runs to REXX 'exit 42' -> IRXEXEC R15 = 42 -> step RC=0.

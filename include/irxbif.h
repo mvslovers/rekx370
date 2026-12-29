@@ -18,7 +18,7 @@
 #define IRXBIF_H
 
 #include "irx.h"
-#include "lstring.h"
+#include "lstr.h"
 
 struct irx_parser; /* forward decl */
 
@@ -32,7 +32,7 @@ struct irx_parser; /* forward decl */
 
 /* Return codes match IRXPARS_* so the parser can propagate directly. */
 typedef int (*irx_bif_handler_t)(struct irx_parser *p,
-                                 int argc, PLstr *argv, PLstr result);
+                                 int argc, lstr_t **argv, lstr_t *result);
 
 /* ================================================================== */
 /*  Table entry                                                       */
@@ -70,29 +70,29 @@ irx_bif_find_local(const unsigned char *name, size_t len) asm("IRXBIFFL");
 /* ================================================================== */
 
 /* Require argv[idx] to be present (argc > idx && argv[idx] non-NULL). */
-int irx_bif_require_arg(struct irx_parser *p, int argc, PLstr *argv,
+int irx_bif_require_arg(struct irx_parser *p, int argc, lstr_t **argv,
                         int idx, const char *bif_name) asm("IRXBIFRA");
 
 /* Parse argv[idx] as a non-negative whole number into *out. */
-int irx_bif_whole_nonneg(struct irx_parser *p, PLstr *argv,
+int irx_bif_whole_nonneg(struct irx_parser *p, lstr_t **argv,
                          int idx, const char *bif_name,
                          long *out) asm("IRXBIFNN");
 
 /* Parse argv[idx] as a strictly-positive whole number into *out. */
-int irx_bif_whole_positive(struct irx_parser *p, PLstr *argv,
+int irx_bif_whole_positive(struct irx_parser *p, lstr_t **argv,
                            int idx, const char *bif_name,
                            long *out) asm("IRXBIFPO");
 
 /* Parse optional argv[idx] as a non-negative whole number.
  * If omitted (argc <= idx or empty string), *out is set to default_val
  * and 0 is returned. */
-int irx_bif_opt_whole(struct irx_parser *p, int argc, PLstr *argv,
+int irx_bif_opt_whole(struct irx_parser *p, int argc, lstr_t **argv,
                       int idx, const char *bif_name,
                       long default_val, long *out) asm("IRXBIFOW");
 
 /* Validate argv[idx] is exactly one character. If omitted, *out is
  * set to default_char. */
-int irx_bif_opt_char(struct irx_parser *p, int argc, PLstr *argv,
+int irx_bif_opt_char(struct irx_parser *p, int argc, lstr_t **argv,
                      int idx, const char *bif_name,
                      char default_char, char *out) asm("IRXBIFOC");
 
@@ -100,7 +100,7 @@ int irx_bif_opt_char(struct irx_parser *p, int argc, PLstr *argv,
  * set (EBCDIC-safe). The allowed set is an upper-case ASCII string of
  * legal option letters. If omitted, *out = default_opt. The returned
  * character is always upper-case. */
-int irx_bif_opt_option(struct irx_parser *p, int argc, PLstr *argv,
+int irx_bif_opt_option(struct irx_parser *p, int argc, lstr_t **argv,
                        int idx, const char *bif_name,
                        const char *allowed, char default_opt,
                        char *out) asm("IRXBIFOP");

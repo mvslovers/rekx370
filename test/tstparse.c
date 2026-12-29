@@ -23,7 +23,7 @@
 #include "irxexec.h"
 #include "irxfunc.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -78,16 +78,16 @@ static int output_contains(const char *line)
     return 0;
 }
 
-static int mock_io(int function, PLstr data, struct envblock *envblock)
+static int mock_io(int function, lstr_t *data, struct envblock *envblock)
 {
     (void)envblock;
     if (function == RXFWRITE && data != NULL &&
-        data->pstr != NULL && data->len > 0)
+        data->data != NULL && data->len > 0)
     {
         int n = (int)data->len;
         if (g_out_len + n + 1 < OUT_BUF_SIZE)
         {
-            memcpy(g_out + g_out_len, data->pstr, (size_t)n);
+            memcpy(g_out + g_out_len, data->data, (size_t)n);
             g_out_len += n;
             g_out[g_out_len++] = '\n';
             g_out[g_out_len] = '\0';

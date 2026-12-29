@@ -415,7 +415,7 @@ nicht.
 | ~30 × `sprintf`/`snprintf` in `bifs`/`pars`/`bctl` | `sprintf.c`, `snprintf.c`, `vsprintf.c`, `vsnprint.c` fassen weder CRT noch `errno` an; `@@examin.c` steht nicht in libc370s CRT-Liste |
 | Zeit-BIFs | auf MVS `uclock64()` + `gmtime64_r()` — die **`_r`-Form ist CRT-frei**; nur das nicht-reentrante `gmtime64` ruft `__crtget()`, und das läuft im Host-Zweig |
 | `irxstor` | `#ifdef __MVS__` kennt nur `getmain`/`freemain`; `calloc` steht ausschließlich im Host-Zweig |
-| lstring370 | `malloc`/`free` sind nur der Default-Allokator — `irx#lstr.c` injiziert `irxstor` über `lstr_alloc`. `Lprint(FILE*)` wird nirgends gerufen |
+| lstring370 | `malloc`/`free` sind nur der Default-Allokator — `irx#lstr.c` injiziert `irxstor` über `lstr_alloc`. `lstr_print(FILE*)` wird nirgends gerufen |
 | `rand`/`srand`/`strtok`/`getenv` | auf dem MVS-Pfad nicht vorhanden; `getenv` nur hinter dem #204-Schutz |
 
 > **Korrektur zu `CLAUDE.md`:** dort steht, `irxstor` nehme ohne

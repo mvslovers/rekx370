@@ -19,7 +19,7 @@
 
 #include "irx.h"
 #include "irxexbl.h"
-#include "lstring.h"
+#include "lstr.h"
 
 /* ================================================================== */
 /*  Stack slot (canonical layout for all WP-BC)                      */
@@ -40,7 +40,7 @@
 
 struct bc_stack_slot
 {
-    PLstr str;          /* canonical string form; always present      */
+    lstr_t *str;        /* canonical string form; always present      */
     int32_t type_cache; /* 0=none, 1=integer, 2=omitted marker        */
     int32_t int_cache;  /* integer fast-path value                    */
 };

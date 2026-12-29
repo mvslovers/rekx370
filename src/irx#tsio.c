@@ -25,7 +25,7 @@
 #include "irx.h"
 #include "irxio.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 #ifdef __MVS__
 
@@ -122,7 +122,7 @@ int tso_put_line(const char *buf, int len);
 
 #endif /* __MVS__ */
 
-int irxinout_tso(int function, PLstr data, struct envblock *envblock)
+int irxinout_tso(int function, lstr_t *data, struct envblock *envblock)
 {
     (void)envblock;
 
@@ -134,9 +134,9 @@ int irxinout_tso(int function, PLstr data, struct envblock *envblock)
         {
             const char *p = NULL;
             int len = 0;
-            if (data != NULL && data->pstr != NULL)
+            if (data != NULL && data->data != NULL)
             {
-                p = (const char *)data->pstr;
+                p = (const char *)data->data;
                 len = (int)data->len;
             }
 

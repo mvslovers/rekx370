@@ -32,7 +32,7 @@
 #include "irxemsg.h"
 #include "irxfunc.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 #ifdef __MVS__
 #include <mvs/wto.h>
@@ -51,7 +51,7 @@
 /* Message prefix length ("IRX"). */
 #define EMSG_PREFIX_LEN 3
 
-typedef int (*emsg_io_fn)(int, PLstr, struct envblock *);
+typedef int (*emsg_io_fn)(int, lstr_t *, struct envblock *);
 
 static void emsg_io(struct envblock *env, int function, char *buf, int len)
 {
@@ -60,10 +60,10 @@ static void emsg_io(struct envblock *env, int function, char *buf, int len)
     {
         return;
     }
-    Lstr ls;
-    ls.pstr = (unsigned char *)buf;
+    lstr_t ls;
+    ls.data = (unsigned char *)buf;
     ls.len = (size_t)len;
-    ls.maxlen = (size_t)len;
+    ls.cap = (size_t)len;
     ((emsg_io_fn)exte->io_routine)(function, &ls, env);
 }
 

@@ -359,7 +359,7 @@ WDP10    DS    F                   saved P10 bare address
 WCPLIST  DS    11F                 C plist: 10 args + stack end
 *  Stack pool for nested c2asm370 PDPPRLG frames.  A real exec's
 *  recursive-descent compile (bc_exp0..bc_exp8, ~9 frames/level) plus
-*  the VM + Lstr chain nests well past 8 KB -- WP-VLIST-WPOOL measured
+*  the VM + lstr_t chain nests past 8 KB -- WP-VLIST-WPOOL measured
 *  a modest 14-level nested expression at a ~16.2 KB high-water, and
 *  8 KB overflowed into the adjacent GETMAIN storage -> S0C4.  WAREA is
 *  GETMAIN'd and FREEMAIN'd per call, so the larger pool costs only

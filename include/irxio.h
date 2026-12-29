@@ -23,7 +23,7 @@
 #define IRXIO_H
 
 #include "irx.h"
-#include "lstring.h"
+#include "lstr.h"
 
 #ifdef __MVS__
 
@@ -41,7 +41,7 @@
  *
  * Returns: 0=OK, 20=error
  */
-int irxinout(int function, PLstr data, struct envblock *envblock);
+int irxinout(int function, lstr_t *data, struct envblock *envblock);
 
 #else /* !__MVS__ */
 
@@ -58,7 +58,7 @@ int irxinout(int function, PLstr data, struct envblock *envblock);
  *
  * Returns: 0=OK, 20=error
  */
-int irxinout_host(int function, PLstr data, struct envblock *envblock);
+int irxinout_host(int function, lstr_t *data, struct envblock *envblock);
 
 #endif /* __MVS__ */
 
@@ -87,10 +87,10 @@ int irxinout_host(int function, PLstr data, struct envblock *envblock);
  * both become IRXINOUT, and the linker would quietly resolve the TSO
  * routine to the batch one. The alias is what stops it. */
 #ifdef __MVS__
-int irxinout_tso(int function, PLstr data,
+int irxinout_tso(int function, lstr_t *data,
                  struct envblock *envblock) asm("IRXIOTSO");
 #else
-int irxinout_tso(int function, PLstr data, struct envblock *envblock);
+int irxinout_tso(int function, lstr_t *data, struct envblock *envblock);
 #endif
 
 enum

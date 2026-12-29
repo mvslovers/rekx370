@@ -28,8 +28,8 @@
 
 #include <stdint.h>
 
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 /* ================================================================== */
 /*  Return codes                                                      */
@@ -56,8 +56,8 @@
 struct vpool_entry
 {
     struct vpool_entry *next;        /* chain within bucket          */
-    Lstr name;                       /* variable name (bytes as-is) */
-    Lstr value;                      /* variable value              */
+    lstr_t name;                     /* variable name (bytes as-is) */
+    lstr_t value;                    /* variable value              */
     int flags;                       /* VPOOL_DROPPED / _EXPOSED_REF */
     struct vpool_entry *exposed_ref; /* -> parent entry if exposed  */
     int32_t type_cache;              /* 0=unknown, IRXBC_STACK_LINTEGER=1        */
@@ -79,7 +79,7 @@ struct irx_vpool
     int entry_count;                   /* live entries (incl.
                                         * exposed refs)        */
     struct irx_vpool *parent;          /* -> parent scope      */
-    Lstr *exposed_stems;               /* array of stem names  */
+    lstr_t *exposed_stems;             /* array of stem names  */
     int exposed_stem_count;
     int exposed_stem_cap;
     struct lstr_alloc *alloc; /* injected allocator   */
@@ -140,20 +140,20 @@ void vpool_destroy(struct irx_vpool *pool);
 /* Core operations. `name` is used as-is (no uppercasing). The
  * parser is responsible for producing the canonical name. */
 int vpool_set(struct irx_vpool *pool,
-              const PLstr name, const PLstr value);
+              const lstr_t *name, const lstr_t *value);
 int vpool_get(struct irx_vpool *pool,
-              const PLstr name, PLstr value);
-int vpool_drop(struct irx_vpool *pool, const PLstr name);
+              const lstr_t *name, lstr_t *value);
+int vpool_drop(struct irx_vpool *pool, const lstr_t *name);
 int vpool_exists(struct irx_vpool *pool,
-                 const PLstr name) asm("VPOOLEXI");
+                 const lstr_t *name) asm("VPOOLEXI");
 
 /* EXPOSE registration. Should be called on the child pool before
  * any set/get operations. `name` for expose_stem must include the
  * trailing dot (e.g. "STEM."). */
 int vpool_expose_var(struct irx_vpool *pool,
-                     const PLstr name) asm("VPOOLXPV");
+                     const lstr_t *name) asm("VPOOLXPV");
 int vpool_expose_stem(struct irx_vpool *pool,
-                      const PLstr stem_name) asm("VPOOLXPS");
+                      const lstr_t *stem_name) asm("VPOOLXPS");
 
 /* Iteration. Call vpool_next_reset() before the first vpool_next()
  * to rewind the cursor. vpool_next() returns VPOOL_OK with the
@@ -161,16 +161,16 @@ int vpool_expose_stem(struct irx_vpool *pool,
  * last entry has been returned, or VPOOL_NOT_FOUND if the pool is
  * empty. `name` and `value` are grown via the pool's allocator. */
 int vpool_next(struct irx_vpool *pool,
-               PLstr name, PLstr value) asm("VPOOLNXT");
+               lstr_t *name, lstr_t *value) asm("VPOOLNXT");
 void vpool_next_reset(struct irx_vpool *pool) asm("VPOOLNRS");
 
-/* Buffer-pointer variants — bypass temporary Lstr allocation.
+/* Buffer-pointer variants — bypass temporary lstr_t allocation.
  * The name is passed as (data, len) directly; no irxstor call is made
  * for the lookup key.  type_cache/int_cache propagate the bytecode VM
  * integer fast-path through variable load/store round-trips. */
 int vpool_get_buf(struct irx_vpool *pool,
                   const char *name_data, int name_len,
-                  PLstr value,
+                  lstr_t *value,
                   int32_t *type_cache_out,
                   int32_t *int_cache_out) asm("VPOOLGTB");
 
@@ -187,14 +187,14 @@ int vpool_get_buf(struct irx_vpool *pool,
  * an exposed stem. */
 int vpool_get_cached(struct irx_vpool *pool,
                      const char *name_data, int name_len,
-                     PLstr value,
+                     lstr_t *value,
                      int32_t *type_cache_out,
                      int32_t *int_cache_out,
                      struct vpool_cache_slot *slot) asm("VPOOLGTC");
 
 int vpool_set_buf(struct irx_vpool *pool,
                   const char *name_data, int name_len,
-                  const PLstr value,
+                  const lstr_t *value,
                   int32_t type_cache,
                   int32_t int_cache) asm("VPOOLSTB");
 

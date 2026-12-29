@@ -449,12 +449,12 @@ MSGIO    TM    WROUTE,X'02'
          BNZR  R10                no storage: no message either
          ST    R1,WDNAB
          LA    R1,WMSGT
-         ST    R1,WLSTR+0         Lstr pstr
+         ST    R1,WLSTR+0         lstr_t data
          L     R1,WMSGL
          ST    R1,WLSTR+4         len
-         ST    R1,WLSTR+8         maxlen
+         ST    R1,WLSTR+8         cap
          LA    R1,RXFWRERR
-         ST    R1,WCPL+0          (int function, PLstr, envblock *)
+         ST    R1,WCPL+0          (int function, lstr_t *, envblock *)
          LA    R1,WLSTR
          ST    R1,WCPL+4
          L     R1,WENV
@@ -531,7 +531,7 @@ WLP2     DS    A                  load routine P2: -> EXECBLK
 WLINK2   DS    A                  MSG0406 return
 WVL      DS    10A                parameter lists
 WCPL     DS    3A                 I/O routine C parameter list
-WLSTR    DS    4F                 Lstr: pstr, len, maxlen, type
+WLSTR    DS    3F                 lstr_t: data, len, cap
 WMSGL    DS    F                  message length incl. IRX
 WMFL     DS    XL4                PARMBLOCK flags
 WOWN     DS    X                  X'01' IRXTERM at the end

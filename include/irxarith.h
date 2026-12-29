@@ -16,7 +16,7 @@
 #define IRXARITH_H
 
 #include "irx.h"
-#include "lstring.h"
+#include "lstr.h"
 
 /* ================================================================== */
 /*  Formatting constants (SC28-1883-0 §9.4)                          */
@@ -53,10 +53,10 @@ enum irx_arith_opcode
 /* Perform a binary arithmetic operation and write the result.
  *
  *   env     - owning environment (provides NUMERIC settings + allocator)
- *   a       - left operand  (Lstr containing a REXX number string)
+ *   a       - left operand  (lstr_t containing a REXX number string)
  *   b       - right operand (NULL only for ARITH_NEG)
  *   op      - operation code (enum irx_arith_opcode)
- *   result  - output Lstr; caller owns storage; may alias a but NOT b
+ *   result  - output lstr_t; caller owns storage; may alias a but NOT b
  *
  * Return codes (from irxpars.h):
  *   IRXPARS_OK      on success
@@ -65,14 +65,14 @@ enum irx_arith_opcode
  *   IRXPARS_NOMEM   if storage allocation fails
  */
 int irx_arith_op(struct envblock *env,
-                 PLstr a, PLstr b,
+                 lstr_t *a, lstr_t *b,
                  enum irx_arith_opcode op,
-                 PLstr result) asm("IRXARIOP");
+                 lstr_t *result) asm("IRXARIOP");
 
 /* Compare two REXX numbers with NUMERIC FUZZ applied.
  *
  *   env     - owning environment (provides FUZZ setting + allocator)
- *   a, b    - operands (Lstr containing REXX number strings)
+ *   a, b    - operands (lstr_t containing REXX number strings)
  *   cmp_out - written with -1, 0, or +1  (a < b, a == b, a > b)
  *
  * Return codes:
@@ -81,7 +81,7 @@ int irx_arith_op(struct envblock *env,
  *   IRXPARS_NOMEM   if storage allocation fails
  */
 int irx_arith_compare(struct envblock *env,
-                      PLstr a, PLstr b,
+                      lstr_t *a, lstr_t *b,
                       int *cmp_out) asm("IRXARICM");
 
 /* ================================================================== */
@@ -89,7 +89,7 @@ int irx_arith_compare(struct envblock *env,
 /*                                                                    */
 /*  These functions extend the IRXARITH public surface with the       */
 /*  building blocks that the numeric and conversion BIFs will need    */
-/*  in later phases. They take and return plain Lstr — struct         */
+/*  in later phases. They take and return plain lstr_t — struct       */
 /*  irx_number stays internal to irx#arith.c. All signatures use      */
 /*  struct envblock * for consistency with irx_arith_op /             */
 /*  irx_arith_compare; the parser-side wk is reachable through        */
@@ -109,8 +109,8 @@ int irx_arith_compare(struct envblock *env,
  *   TRUNC('-0.9',   0)  -> '0'           (truncate toward zero)
  */
 int irx_arith_trunc(struct envblock *env,
-                    PLstr in, long decimals,
-                    PLstr result) asm("IRXARITR");
+                    lstr_t *in, long decimals,
+                    lstr_t *result) asm("IRXARITR");
 
 /* FORMAT(number [, before [, after [, expp [, expt]]]]): SC28-1883-0
  * §4 FORMAT built-in. Any of the four integer arguments may be
@@ -135,11 +135,11 @@ int irx_arith_trunc(struct envblock *env,
 #define IRX_FORMAT_OMIT (-1L)
 
 int irx_arith_format(struct envblock *env,
-                     PLstr in,
+                     lstr_t *in,
                      long before, long after, long expp, long expt,
-                     PLstr result) asm("IRXARIFM");
+                     lstr_t *result) asm("IRXARIFM");
 
-/* Build a REXX number Lstr from raw BCD input. `digits[0..len-1]`
+/* Build a REXX number lstr_t from raw BCD input. `digits[0..len-1]`
  * contains values 0..9 (not ASCII/EBCDIC characters — raw decimal
  * values). `sign` is 0 (non-negative) or 1 (negative). `exponent`
  * places the least-significant digit: value = sign * digits * 10^exp
@@ -153,9 +153,9 @@ int irx_arith_format(struct envblock *env,
 int irx_arith_from_digits(struct envblock *env,
                           const char *digits, int digits_len,
                           int sign, long exponent,
-                          PLstr result) asm("IRXARIFD");
+                          lstr_t *result) asm("IRXARIFD");
 
-/* Parse a REXX number Lstr into raw BCD output. The caller supplies
+/* Parse a REXX number lstr_t into raw BCD output. The caller supplies
  * `digits_cap` bytes of scratch; on success `*digits_len` is set to
  * the number of significant digits written (0..digits_cap). Digits
  * are raw 0..9 values, MSB first. `*sign`, `*exponent` receive the
@@ -167,7 +167,7 @@ int irx_arith_from_digits(struct envblock *env,
  * be allocated.
  */
 int irx_arith_to_digits(struct envblock *env,
-                        PLstr in,
+                        lstr_t *in,
                         char *digits, int digits_cap, int *digits_len,
                         int *sign, long *exponent) asm("IRXARITD");
 

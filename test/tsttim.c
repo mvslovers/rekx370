@@ -34,8 +34,8 @@
 #include "irxtokn.h"
 #include "irxvpool.h"
 #include "irxwkblk.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -132,39 +132,39 @@ static int run_src(struct fixture *f, const char *src)
 /* Return the stored length of variable `name`, or -1 if not found. */
 static int var_len(struct fixture *f, const char *name)
 {
-    Lstr key;
-    Lstr val;
+    lstr_t key;
+    lstr_t val;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(f->alloc, &key, name);
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(f->alloc, &key, name);
 
     int rc = vpool_get(f->pool, &key, &val);
     int len = (rc == VPOOL_OK) ? (int)val.len : -1;
 
-    Lfree(f->alloc, &key);
-    Lfree(f->alloc, &val);
+    lstr_free(f->alloc, &key);
+    lstr_free(f->alloc, &val);
     return len;
 }
 
 /* Return the character at 0-based `pos`, or '\0' on miss. */
 static int var_char_at(struct fixture *f, const char *name, int pos)
 {
-    Lstr key;
-    Lstr val;
+    lstr_t key;
+    lstr_t val;
     int c = '\0';
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(f->alloc, &key, name);
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(f->alloc, &key, name);
 
     int rc = vpool_get(f->pool, &key, &val);
     if (rc == VPOOL_OK && pos >= 0 && pos < (int)val.len)
     {
-        c = (int)(unsigned char)val.pstr[pos];
+        c = (int)(unsigned char)val.data[pos];
     }
-    Lfree(f->alloc, &key);
-    Lfree(f->alloc, &val);
+    lstr_free(f->alloc, &key);
+    lstr_free(f->alloc, &val);
     return c;
 }
 
@@ -172,41 +172,41 @@ static int var_char_at(struct fixture *f, const char *name, int pos)
 static int var_starts_with(struct fixture *f, const char *name,
                            const char *prefix)
 {
-    Lstr key;
-    Lstr val;
+    lstr_t key;
+    lstr_t val;
     int ok = 0;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(f->alloc, &key, name);
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(f->alloc, &key, name);
 
     int rc = vpool_get(f->pool, &key, &val);
     if (rc == VPOOL_OK)
     {
         size_t plen = strlen(prefix);
         ok = (val.len >= plen) &&
-             (memcmp(val.pstr, prefix, plen) == 0);
+             (memcmp(val.data, prefix, plen) == 0);
         if (!ok)
         {
             printf("    %s = '%.*s' (expected prefix '%s')\n",
-                   name, (int)val.len, (const char *)val.pstr, prefix);
+                   name, (int)val.len, (const char *)val.data, prefix);
         }
     }
-    Lfree(f->alloc, &key);
-    Lfree(f->alloc, &val);
+    lstr_free(f->alloc, &key);
+    lstr_free(f->alloc, &val);
     return ok;
 }
 
 /* Return 1 if every character of variable `name` satisfies isdigit. */
 static int var_all_digits(struct fixture *f, const char *name)
 {
-    Lstr key;
-    Lstr val;
+    lstr_t key;
+    lstr_t val;
     int ok = 0;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(f->alloc, &key, name);
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(f->alloc, &key, name);
 
     int rc = vpool_get(f->pool, &key, &val);
     if (rc == VPOOL_OK && val.len > 0)
@@ -214,7 +214,7 @@ static int var_all_digits(struct fixture *f, const char *name)
         ok = 1;
         for (size_t i = 0; i < val.len; i++)
         {
-            if (!isdigit((unsigned char)val.pstr[i]))
+            if (!isdigit((unsigned char)val.data[i]))
             {
                 ok = 0;
                 break;
@@ -223,24 +223,24 @@ static int var_all_digits(struct fixture *f, const char *name)
         if (!ok)
         {
             printf("    %s = '%.*s' (expected all-digits)\n",
-                   name, (int)val.len, (const char *)val.pstr);
+                   name, (int)val.len, (const char *)val.data);
         }
     }
-    Lfree(f->alloc, &key);
-    Lfree(f->alloc, &val);
+    lstr_free(f->alloc, &key);
+    lstr_free(f->alloc, &val);
     return ok;
 }
 
 /* Return 1 if every character of variable `name` satisfies isalpha. */
 static int var_all_alpha(struct fixture *f, const char *name)
 {
-    Lstr key;
-    Lstr val;
+    lstr_t key;
+    lstr_t val;
     int ok = 0;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(f->alloc, &key, name);
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(f->alloc, &key, name);
 
     int rc = vpool_get(f->pool, &key, &val);
     if (rc == VPOOL_OK && val.len > 0)
@@ -248,7 +248,7 @@ static int var_all_alpha(struct fixture *f, const char *name)
         ok = 1;
         for (size_t i = 0; i < val.len; i++)
         {
-            if (!isalpha((unsigned char)val.pstr[i]))
+            if (!isalpha((unsigned char)val.data[i]))
             {
                 ok = 0;
                 break;
@@ -257,11 +257,11 @@ static int var_all_alpha(struct fixture *f, const char *name)
         if (!ok)
         {
             printf("    %s = '%.*s' (expected all-alpha)\n",
-                   name, (int)val.len, (const char *)val.pstr);
+                   name, (int)val.len, (const char *)val.data);
         }
     }
-    Lfree(f->alloc, &key);
-    Lfree(f->alloc, &val);
+    lstr_free(f->alloc, &key);
+    lstr_free(f->alloc, &val);
     return ok;
 }
 
@@ -271,13 +271,13 @@ static int var_all_alpha(struct fixture *f, const char *name)
 static int var_ends_with_either(struct fixture *f, const char *name,
                                 const char *suffix1, const char *suffix2)
 {
-    Lstr key;
-    Lstr val;
+    lstr_t key;
+    lstr_t val;
     int ok = 0;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(f->alloc, &key, name);
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(f->alloc, &key, name);
 
     int rc = vpool_get(f->pool, &key, &val);
     if (rc == VPOOL_OK)
@@ -287,7 +287,7 @@ static int var_ends_with_either(struct fixture *f, const char *name,
         {
             size_t slen = strlen(suffixes[i]);
             if (val.len >= slen &&
-                memcmp(val.pstr + val.len - slen, suffixes[i], slen) == 0)
+                memcmp(val.data + val.len - slen, suffixes[i], slen) == 0)
             {
                 ok = 1;
                 break;
@@ -296,32 +296,32 @@ static int var_ends_with_either(struct fixture *f, const char *name,
         if (!ok)
         {
             printf("    %s = '%.*s' (expected suffix '%s' or '%s')\n",
-                   name, (int)val.len, (const char *)val.pstr,
+                   name, (int)val.len, (const char *)val.data,
                    suffix1, suffix2);
         }
     }
-    Lfree(f->alloc, &key);
-    Lfree(f->alloc, &val);
+    lstr_free(f->alloc, &key);
+    lstr_free(f->alloc, &val);
     return ok;
 }
 
 /* Parse variable as long integer; return 1 if in [lo, hi]. */
 static int var_in_range(struct fixture *f, const char *name, long lo, long hi)
 {
-    Lstr key;
-    Lstr val;
+    lstr_t key;
+    lstr_t val;
     int ok = 0;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
-    Lscpy(f->alloc, &key, name);
+    lstr_init(&key);
+    lstr_init(&val);
+    lstr_set_cstr(f->alloc, &key, name);
 
     int rc = vpool_get(f->pool, &key, &val);
     if (rc == VPOOL_OK && val.len > 0)
     {
         char buf[VAR_BUF_LEN];
         size_t copy = (val.len < sizeof(buf) - 1) ? val.len : sizeof(buf) - 1;
-        memcpy(buf, val.pstr, copy);
+        memcpy(buf, val.data, copy);
         buf[copy] = '\0';
         char *end = NULL;
         errno = 0;
@@ -333,8 +333,8 @@ static int var_in_range(struct fixture *f, const char *name, long lo, long hi)
                    name, v, lo, hi);
         }
     }
-    Lfree(f->alloc, &key);
-    Lfree(f->alloc, &val);
+    lstr_free(f->alloc, &key);
+    lstr_free(f->alloc, &val);
     return ok;
 }
 

@@ -282,7 +282,7 @@ marker's behaviour depends on the target:
   returns `0` inside the callee — distinct from a present empty string
   (`f(a,'',b)`), which has `arg_exists = 1`.
 - **BIF** (no matching label): the slot is delivered as a **non-NULL empty
-  `Lstr`**, identical to how the token-walk interpreter passes an omitted
+  `lstr_t`**, identical to how the token-walk interpreter passes an omitted
   argument, so optional-argument helpers (`irx_bif_opt_whole` etc.) apply their
   defaults.  The omitted/empty distinction is not visible to BIF argv — it is
   carried only through `arg_exists`.
@@ -361,8 +361,8 @@ them, concatenates with the stem name to form the full variable name, then calls
 ## 4. Evaluation Stack
 
 - Depth: 256 slots (`IRXBC_STACK_DEPTH`).
-- Each slot: `struct bc_stack_slot` = `PLstr str` + `int32_t type_cache` + `int32_t int_cache`.
-- `str` points into a parallel `Lstr` array allocated at VM init.
+- Each slot: `struct bc_stack_slot` = `lstr_t *str` + `int32_t type_cache` + `int32_t int_cache`.
+- `str` points into a parallel `lstr_t` array allocated at VM init.
 - SP points to the **next free** slot.  Push: `stack[sp++]`.  Pop: `stack[--sp]`.
 - `type_cache == IRXBC_STACK_LINTEGER (1)` means `int_cache` holds the parsed integer.
 

@@ -18,8 +18,8 @@
 #include "irxlstr.h"
 #include "irxpars.h"
 #include "irxwkblk.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 /* ------------------------------------------------------------------ */
 /*  Internal BCD number                                               */
@@ -495,11 +495,11 @@ static int num_format(const struct irx_number *n, int dig, int form,
 }
 
 /* ------------------------------------------------------------------ */
-/*  Write a formatted number to a PLstr.                              */
+/*  Write a formatted number to an lstr_t.                             */
 /* ------------------------------------------------------------------ */
 
 static int num_to_lstr(struct envblock *env, const struct irx_number *n,
-                       int dig, int form, PLstr result)
+                       int dig, int form, lstr_t *result)
 {
     struct lstr_alloc *alloc = irx_lstr_init(env);
     int maxbuf = dig + 32;
@@ -523,12 +523,12 @@ static int num_to_lstr(struct envblock *env, const struct irx_number *n,
 
     slen = num_format(n, dig, form, buf, maxbuf);
 
-    rc = Lfx(alloc, result, (size_t)slen);
+    rc = lstr_reserve(alloc, result, (size_t)slen);
     if (rc == LSTR_OK)
     {
         if (slen > 0)
         {
-            memcpy(result->pstr, buf, (size_t)slen);
+            memcpy(result->data, buf, (size_t)slen);
         }
         result->len = (size_t)slen;
     }
@@ -1171,17 +1171,17 @@ static int num_power(struct envblock *env,
 }
 
 /* ------------------------------------------------------------------ */
-/*  Parse a PLstr as a REXX number, return C long for small ints.    */
+/*  Parse an lstr_t as a REXX number, return C long for small ints.   */
 /* ------------------------------------------------------------------ */
 
-static int lstr_to_num(struct envblock *env, PLstr s,
+static int lstr_to_num(struct envblock *env, lstr_t *s,
                        struct irx_number *n)
 {
     if (s == NULL || s->len == 0)
     {
         return -1;
     }
-    return num_from_str(env, s->pstr, (int)s->len, n);
+    return num_from_str(env, s->data, (int)s->len, n);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1189,9 +1189,9 @@ static int lstr_to_num(struct envblock *env, PLstr s,
 /* ------------------------------------------------------------------ */
 
 int irx_arith_op(struct envblock *env,
-                 PLstr a, PLstr b,
+                 lstr_t *a, lstr_t *b,
                  enum irx_arith_opcode op,
-                 PLstr result)
+                 lstr_t *result)
 {
     struct irx_number na, nb, nr;
     int digits, fuzz, form;
@@ -1403,7 +1403,7 @@ int irx_arith_op(struct envblock *env,
 /* ------------------------------------------------------------------ */
 
 int irx_arith_compare(struct envblock *env,
-                      PLstr a, PLstr b,
+                      lstr_t *a, lstr_t *b,
                       int *cmp_out)
 {
     struct irx_number na, nb, diff;
@@ -1771,8 +1771,8 @@ static int num_emit_fixed(const struct irx_number *n, int decimals,
 /*  Public: irx_arith_trunc                                           */
 /* ------------------------------------------------------------------ */
 
-int irx_arith_trunc(struct envblock *env, PLstr in, long decimals,
-                    PLstr result)
+int irx_arith_trunc(struct envblock *env, lstr_t *in, long decimals,
+                    lstr_t *result)
 {
     struct irx_number n;
     struct lstr_alloc *alloc;
@@ -1817,12 +1817,12 @@ int irx_arith_trunc(struct envblock *env, PLstr in, long decimals,
 
     slen = num_emit_fixed(&n, (int)decimals, buf, maxbuf);
 
-    rc = Lfx(alloc, result, (size_t)slen);
+    rc = lstr_reserve(alloc, result, (size_t)slen);
     if (rc == LSTR_OK)
     {
         if (slen > 0)
         {
-            memcpy(result->pstr, buf, (size_t)slen);
+            memcpy(result->data, buf, (size_t)slen);
         }
         result->len = (size_t)slen;
     }
@@ -1890,9 +1890,9 @@ static int dec_width(int v)
     return w;
 }
 
-int irx_arith_format(struct envblock *env, PLstr in,
+int irx_arith_format(struct envblock *env, lstr_t *in,
                      long before, long after, long expp, long expt,
-                     PLstr result)
+                     lstr_t *result)
 {
     struct irx_number n;
     struct lstr_alloc *alloc;
@@ -2306,12 +2306,12 @@ int irx_arith_format(struct envblock *env, PLstr in,
     {
         alloc = lstr_default_alloc();
     }
-    rc = Lfx(alloc, result, (size_t)pos);
+    rc = lstr_reserve(alloc, result, (size_t)pos);
     if (rc == LSTR_OK)
     {
         if (pos > 0)
         {
-            memcpy(result->pstr, buf, (size_t)pos);
+            memcpy(result->data, buf, (size_t)pos);
         }
         result->len = (size_t)pos;
     }
@@ -2350,7 +2350,7 @@ format_syntax:
 int irx_arith_from_digits(struct envblock *env,
                           const char *digits, int digits_len,
                           int sign, long exponent,
-                          PLstr result)
+                          lstr_t *result)
 {
     struct irx_number n;
     int dig, fuzz, form;
@@ -2427,7 +2427,7 @@ int irx_arith_from_digits(struct envblock *env,
 /*  Public: irx_arith_to_digits                                       */
 /* ------------------------------------------------------------------ */
 
-int irx_arith_to_digits(struct envblock *env, PLstr in,
+int irx_arith_to_digits(struct envblock *env, lstr_t *in,
                         char *digits, int digits_cap, int *digits_len,
                         int *sign, long *exponent)
 {

@@ -26,8 +26,8 @@
 #include "irxpars.h"
 #include "irxtokn.h"
 #include "irxvpool.h"
+#include "lstr.h"
 #include "lstralloc.h"
-#include "lstring.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -57,19 +57,19 @@ static int tests_failed = 0;
 /*  Helpers                                                           */
 /* ------------------------------------------------------------------ */
 
-static int lstr_eq_cstr(const Lstr *s, const char *cstr)
+static int lstr_eq_cstr(const lstr_t *s, const char *cstr)
 {
     size_t n = strlen(cstr);
     if (s->len != n)
     {
         return 0;
     }
-    return memcmp(s->pstr, cstr, n) == 0;
+    return memcmp(s->data, cstr, n) == 0;
 }
 
-static void set_lstr(struct lstr_alloc *a, PLstr s, const char *c)
+static void set_lstr(struct lstr_alloc *a, lstr_t *s, const char *c)
 {
-    Lscpy(a, s, c);
+    lstr_set_cstr(a, s, c);
 }
 
 /* Run a complete REXX source through tokenizer + parser, optionally
@@ -124,30 +124,30 @@ static int run_source(struct lstr_alloc *a, struct irx_vpool *pool,
 static int get_var_eq(struct lstr_alloc *a, struct irx_vpool *pool,
                       const char *name, const char *expected)
 {
-    Lstr key, val;
+    lstr_t key, val;
     int rc;
     int eq;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
+    lstr_init(&key);
+    lstr_init(&val);
     set_lstr(a, &key, name);
 
     rc = vpool_get(pool, &key, &val);
     if (rc != VPOOL_OK)
     {
         printf("    vpool_get(%s) rc=%d\n", name, rc);
-        Lfree(a, &key);
-        Lfree(a, &val);
+        lstr_free(a, &key);
+        lstr_free(a, &val);
         return 0;
     }
     eq = lstr_eq_cstr(&val, expected);
     if (!eq)
     {
         printf("    %s = '%.*s' (expected '%s')\n",
-               name, (int)val.len, (const char *)val.pstr, expected);
+               name, (int)val.len, (const char *)val.data, expected);
     }
-    Lfree(a, &key);
-    Lfree(a, &val);
+    lstr_free(a, &key);
+    lstr_free(a, &val);
     return eq;
 }
 
@@ -180,18 +180,18 @@ static void test_ac3_explicit_concat(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- AC#3: x = a || b  (a='foo', b='bar') ---\n");
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "A");
     set_lstr(a, &v, "foo");
     vpool_set(pool, &k, &v);
     set_lstr(a, &k, "B");
     set_lstr(a, &v, "bar");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool, "x = a || b\n") == IRXPARS_OK,
           "parser OK");
@@ -296,19 +296,19 @@ static void test_ac10_compound(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     printf("\n--- AC#10: I='FOO'; STEM.FOO='bar'; x = STEM.I ---\n");
 
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "I");
     set_lstr(a, &v, "FOO");
     vpool_set(pool, &k, &v);
     set_lstr(a, &k, "STEM.FOO");
     set_lstr(a, &v, "bar");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool, "x = STEM.I\n") == IRXPARS_OK,
           "parser OK");
@@ -331,20 +331,20 @@ static void test_ac12_strict_not_assignment(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
     struct irx_vpool *pool = vpool_create(a, NULL);
-    Lstr k, v;
+    lstr_t k, v;
     int rc_set;
     int not_set;
 
     printf("\n--- AC#12: x == 5  (command, not assignment) ---\n");
 
     /* Pre-populate X so that a mistaken assignment would overwrite it. */
-    Lzeroinit(&k);
-    Lzeroinit(&v);
+    lstr_init(&k);
+    lstr_init(&v);
     set_lstr(a, &k, "X");
     set_lstr(a, &v, "preset");
     vpool_set(pool, &k, &v);
-    Lfree(a, &k);
-    Lfree(a, &v);
+    lstr_free(a, &k);
+    lstr_free(a, &v);
 
     CHECK(run_source(a, pool, "x == 5\n") == IRXPARS_OK, "parser OK");
     rc_set = get_var_eq(a, pool, "X", "preset");
@@ -394,15 +394,15 @@ static void test_ac14_no_global_state(void)
 static int var_exists(struct lstr_alloc *a, struct irx_vpool *pool,
                       const char *name)
 {
-    Lstr key, val;
+    lstr_t key, val;
     int rc;
 
-    Lzeroinit(&key);
-    Lzeroinit(&val);
+    lstr_init(&key);
+    lstr_init(&val);
     set_lstr(a, &key, name);
     rc = vpool_get(pool, &key, &val);
-    Lfree(a, &key);
-    Lfree(a, &val);
+    lstr_free(a, &key);
+    lstr_free(a, &val);
     return rc == VPOOL_OK;
 }
 

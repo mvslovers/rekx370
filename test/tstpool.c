@@ -2,9 +2,9 @@
 /*  test/host/tstpool.c — WP-PERF-04 allocator pool stress test       */
 /*                                                                    */
 /*  Verifies the per-env Lstring free-list pool:                      */
-/*  - Pool starts empty, fills on Lfree, drains on Lfx pool-hit       */
+/*  - Pool starts empty, fills on lstr_free, drains on lstr_reserve pool-hit */
 /*  - Grow path (16→32) exercises bucket ping-pong correctly          */
-/*  - 100 000 tight alloc/free cycles via Lfx/Lfree on stack Lstr     */
+/*  - 100 000 tight alloc/free cycles via lstr_reserve/lstr_free on stack lstr_t */
 /*  - Pool count stays bounded (never exceeds LSTR_POOL_MAX_PER_BUCKET)*/
 /*  - 100 env init/term cycles leave no pool leaks                    */
 /*                                                                    */
@@ -36,7 +36,7 @@
 #include "irxfunc.h"
 #include "irxlstr.h"
 #include "irxwkblk.h"
-#include "lstring.h"
+#include "lstr.h"
 
 #ifndef __MVS__
 void *_simulated_ectenvbk = NULL;
@@ -82,7 +82,7 @@ static void test_pool_basic(void)
     struct envblock *env = make_env();
     struct lstr_alloc *a;
     struct irx_wkblk_int *wkbi;
-    Lstr s;
+    lstr_t s;
 
     printf("\n[test_pool_basic]\n");
 
@@ -96,24 +96,24 @@ static void test_pool_basic(void)
     CHECK(wkbi->wkbi_lstr_pool.buckets[0].count == 0,
           "bucket-0 starts empty");
 
-    /* Alloc 8 bytes → Lfx rounds to 16 → bucket 0 */
-    Lzeroinit(&s);
-    CHECK(Lfx(a, &s, 8) == LSTR_OK, "Lfx(8) ok");
-    CHECK((int)s.maxlen == 16, "maxlen rounded to 16");
+    /* Alloc 8 bytes → lstr_reserve rounds to 16 → bucket 0 */
+    lstr_init(&s);
+    CHECK(lstr_reserve(a, &s, 8) == LSTR_OK, "lstr_reserve(8) ok");
+    CHECK((int)s.cap == 16, "cap rounded to 16");
     CHECK(wkbi->wkbi_lstr_pool.buckets[0].count == 0,
           "bucket-0 still 0 after alloc (pool was empty)");
 
     /* Free → item goes to bucket 0 */
-    Lfree(a, &s);
+    lstr_free(a, &s);
     CHECK(wkbi->wkbi_lstr_pool.buckets[0].count == 1,
-          "bucket-0 count=1 after Lfree");
+          "bucket-0 count=1 after lstr_free");
 
     /* Re-alloc → pool hit */
-    CHECK(Lfx(a, &s, 8) == LSTR_OK, "Lfx(8) pool hit ok");
+    CHECK(lstr_reserve(a, &s, 8) == LSTR_OK, "lstr_reserve(8) pool hit ok");
     CHECK(wkbi->wkbi_lstr_pool.buckets[0].count == 0,
           "bucket-0 drained after pool hit");
 
-    Lfree(a, &s);
+    lstr_free(a, &s);
     irxterm(env);
 }
 
@@ -126,7 +126,7 @@ static void test_pool_grow_path(void)
     struct envblock *env = make_env();
     struct lstr_alloc *a;
     struct irx_wkblk_int *wkbi;
-    Lstr s;
+    lstr_t s;
     int b0_before;
     int b1_before;
 
@@ -136,33 +136,33 @@ static void test_pool_grow_path(void)
     wkbi = (struct irx_wkblk_int *)env->envblock_workblok_ext;
 
     /* Alloc a 16-byte buffer and deposit it in the pool. */
-    Lzeroinit(&s);
-    CHECK(Lfx(a, &s, 8) == LSTR_OK, "initial Lfx(8)");
-    CHECK((int)s.maxlen == 16, "initial maxlen == 16");
-    Lfree(a, &s);
+    lstr_init(&s);
+    CHECK(lstr_reserve(a, &s, 8) == LSTR_OK, "initial lstr_reserve(8)");
+    CHECK((int)s.cap == 16, "initial cap == 16");
+    lstr_free(a, &s);
     b0_before = wkbi->wkbi_lstr_pool.buckets[0].count;
     b1_before = wkbi->wkbi_lstr_pool.buckets[1].count;
     CHECK(b0_before == 1, "bucket-0 has 1 item before grow");
 
-    /* Grow to 32 bytes: Lfx frees the old 16-byte buffer (→ bucket 0)
+    /* Grow to 32 bytes: lstr_reserve frees the old 16-byte buffer (→ bucket 0)
      * and allocates a new 32-byte buffer.  If bucket 1 is empty the
      * new alloc goes to raw; if not empty it hits the pool. */
-    CHECK(Lfx(a, &s, 8) == LSTR_OK, "pool-hit alloc for grow base");
-    CHECK((int)s.maxlen == 16, "maxlen still 16 after pool hit");
+    CHECK(lstr_reserve(a, &s, 8) == LSTR_OK, "pool-hit alloc for grow base");
+    CHECK((int)s.cap == 16, "cap still 16 after pool hit");
     /* bucket-0 is now empty (drained by the pool hit above) */
     CHECK(wkbi->wkbi_lstr_pool.buckets[0].count == 0,
           "bucket-0 empty after pool hit");
     /* Grow: request 20 bytes → round_capacity → 32.
-     * Lfx frees the old 16-byte buf (→ bucket-0) and allocs a 32-byte
+     * lstr_reserve frees the old 16-byte buf (→ bucket-0) and allocs a 32-byte
      * buf from raw (bucket-1 is empty). */
-    CHECK(Lfx(a, &s, 20) == LSTR_OK, "Lfx(20) grows to 32");
-    CHECK((int)s.maxlen == 32, "maxlen == 32 after grow");
+    CHECK(lstr_reserve(a, &s, 20) == LSTR_OK, "lstr_reserve(20) grows to 32");
+    CHECK((int)s.cap == 32, "cap == 32 after grow");
     CHECK(wkbi->wkbi_lstr_pool.buckets[0].count == 1,
           "bucket-0 has 1 item (old 16B buf returned to pool by grow)");
     (void)b0_before;
     (void)b1_before;
 
-    Lfree(a, &s);
+    lstr_free(a, &s);
     irxterm(env);
 }
 
@@ -186,18 +186,18 @@ static void test_pool_100k_cycles(void)
 
     for (i = 0; i < 100000; i++)
     {
-        Lstr s;
-        Lzeroinit(&s);
-        if (Lfx(a, &s, 8) != LSTR_OK)
+        lstr_t s;
+        lstr_init(&s);
+        if (lstr_reserve(a, &s, 8) != LSTR_OK)
         {
             ok = 0;
             break;
         }
-        if ((int)s.maxlen != 16)
+        if ((int)s.cap != 16)
         {
             ok = 0;
         }
-        Lfree(a, &s);
+        lstr_free(a, &s);
         if (wkbi->wkbi_lstr_pool.buckets[0].count > max_seen)
         {
             max_seen = wkbi->wkbi_lstr_pool.buckets[0].count;
@@ -224,7 +224,7 @@ static void test_pool_max_items(void)
     struct envblock *env = make_env();
     struct lstr_alloc *a;
     struct irx_wkblk_int *wkbi;
-    Lstr items[LSTR_POOL_MAX_PER_BUCKET + 10];
+    lstr_t items[LSTR_POOL_MAX_PER_BUCKET + 10];
     int n = LSTR_POOL_MAX_PER_BUCKET + 10;
     int i;
 
@@ -238,12 +238,12 @@ static void test_pool_max_items(void)
      * rexx_lstr_dealloc_raw. */
     for (i = 0; i < n; i++)
     {
-        Lzeroinit(&items[i]);
-        Lfx(a, &items[i], 8);
+        lstr_init(&items[i]);
+        lstr_reserve(a, &items[i], 8);
     }
     for (i = 0; i < n; i++)
     {
-        Lfree(a, &items[i]);
+        lstr_free(a, &items[i]);
     }
 
     CHECK(wkbi->wkbi_lstr_pool.buckets[0].count == LSTR_POOL_MAX_PER_BUCKET,
@@ -262,7 +262,7 @@ static void test_pool_teardown(void)
     struct envblock *env = make_env();
     struct lstr_alloc *a;
     struct irx_wkblk_int *wkbi;
-    Lstr s;
+    lstr_t s;
 
     printf("\n[test_pool_teardown]\n");
 
@@ -270,15 +270,15 @@ static void test_pool_teardown(void)
     wkbi = (struct irx_wkblk_int *)env->envblock_workblok_ext;
 
     /* Deposit one item into each of buckets 0, 1, 2. */
-    Lzeroinit(&s);
-    Lfx(a, &s, 8); /* -> bucket-0 (cap 16)  */
-    Lfree(a, &s);
-    Lzeroinit(&s);
-    Lfx(a, &s, 20); /* -> bucket-1 (cap 32)  */
-    Lfree(a, &s);
-    Lzeroinit(&s);
-    Lfx(a, &s, 40); /* -> bucket-2 (cap 64)  */
-    Lfree(a, &s);
+    lstr_init(&s);
+    lstr_reserve(a, &s, 8); /* -> bucket-0 (cap 16)  */
+    lstr_free(a, &s);
+    lstr_init(&s);
+    lstr_reserve(a, &s, 20); /* -> bucket-1 (cap 32)  */
+    lstr_free(a, &s);
+    lstr_init(&s);
+    lstr_reserve(a, &s, 40); /* -> bucket-2 (cap 64)  */
+    lstr_free(a, &s);
 
     CHECK(wkbi->wkbi_lstr_pool.buckets[0].count == 1,
           "bucket-0 has 1 item before teardown");
@@ -310,7 +310,7 @@ static void test_pool_init_term_cycles(void)
     {
         struct envblock *env = make_env();
         struct lstr_alloc *a;
-        Lstr s;
+        lstr_t s;
 
         if (env == NULL)
         {
@@ -327,12 +327,12 @@ static void test_pool_init_term_cycles(void)
         }
 
         /* Leave items in the pool so teardown has real work to do. */
-        Lzeroinit(&s);
-        Lfx(a, &s, 8); /* alloc 16-byte buf */
-        Lfree(a, &s);  /* deposit to pool (bucket-0) */
-        Lzeroinit(&s);
-        Lfx(a, &s, 20); /* alloc 32-byte buf */
-        Lfree(a, &s);   /* deposit to pool (bucket-1) */
+        lstr_init(&s);
+        lstr_reserve(a, &s, 8); /* alloc 16-byte buf */
+        lstr_free(a, &s);       /* deposit to pool (bucket-0) */
+        lstr_init(&s);
+        lstr_reserve(a, &s, 20); /* alloc 32-byte buf */
+        lstr_free(a, &s);        /* deposit to pool (bucket-1) */
 
         if (irxterm(env) != 0)
         {

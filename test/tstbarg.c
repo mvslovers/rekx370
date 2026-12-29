@@ -7,7 +7,7 @@
 /*  CALL f a,,c) failed with BC_UNSUP_EXPR_OPERAND and forced the      */
 /*  whole program onto the token-walk fallback.  The compiler now      */
 /*  emits OP_PUSH_OMITTED for an omitted slot; the VM delivers it as   */
-/*  a non-NULL empty Lstr to a BIF (token-walk parity) and as a        */
+/*  a non-NULL empty lstr_t to a BIF (token-walk parity) and as a      */
 /*  non-existent argument (arg_exists=0) to an internal routine.       */
 /*                                                                    */
 /*  This test verifies that:                                          */
@@ -88,15 +88,15 @@ static void cap_reset(void)
     g_cap[0] = '\0';
 }
 
-static int capture_io(int function, PLstr data, struct envblock *envblock)
+static int capture_io(int function, lstr_t *data, struct envblock *envblock)
 {
     (void)envblock;
-    if (function == RXFWRITE && data != NULL && Lpstr(data) != NULL)
+    if (function == RXFWRITE && data != NULL && lstr_data(data) != NULL)
     {
-        int n = (int)Llen(data);
+        int n = (int)lstr_len(data);
         if (g_cap_len + n + 1 < CAPBUF_SIZE)
         {
-            memcpy(g_cap + g_cap_len, Lpstr(data), (size_t)n);
+            memcpy(g_cap + g_cap_len, lstr_data(data), (size_t)n);
             g_cap_len += n;
             g_cap[g_cap_len++] = '\n';
             g_cap[g_cap_len] = '\0';
@@ -411,7 +411,7 @@ static void test_omitted_expr_userfunc(struct envblock *env)
 /* ------------------------------------------------------------------ */
 /*  omitted args to a BIF — the FORMAT(total,,1) REXXCPS line-166      */
 /*  blocker, plus other positions.  For a BIF the omitted argument is  */
-/*  delivered as a non-NULL empty Lstr, identical to the token-walk,   */
+/*  delivered as a non-NULL empty lstr_t, identical to the token-walk, */
 /*  so the optional-argument helpers apply their defaults.  equiv()    */
 /*  proves output parity; ran_bc() proves the no-fallback property.    */
 /* ------------------------------------------------------------------ */
