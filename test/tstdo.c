@@ -1,11 +1,16 @@
 /* ------------------------------------------------------------------ */
-/*  tstdo.c - the header of a DO (rekx370#368)                        */
+/*  tstdo.c - DO loops: the header (rekx370#368), LEAVE and ITERATE   */
 /*                                                                    */
 /*  SC28-1883-0 pages 35-38: TO, BY and FOR stand in any order; they  */
 /*  are evaluated once, before the control variable gets its initial  */
 /*  value; each pass tests TO, FOR and WHILE, runs the body, tests    */
 /*  UNTIL and only then adds BY; WHILE and UNTIL may follow every     */
 /*  form of repetitor.                                                */
+/*                                                                    */
+/*  SC28-1883-0 pages 44-45: LEAVE and ITERATE act on a repetitive    */
+/*  loop, never on a simple DO.  A name is the control variable of an  */
+/*  active loop, the innermost one if several use it.  The loops of    */
+/*  the caller are not active in a routine (rekx370#369, #374, #354). */
 /*                                                                    */
 /*  Every case runs on the bytecode path, without a fallback, and on  */
 /*  the token walk, and both must print exactly the expected lines.   */
@@ -172,6 +177,38 @@ static void both_fail(struct envblock *env, const char *header)
         snprintf(label, sizeof(label), "%s error: %s",
                  path == PATH_BC ? "bc" : "tw", header);
         CHECK(rc != 0 && g_cap_len == 0, label);
+    }
+}
+
+/* Both paths print exactly expected and then end with an error. */
+static void fails(struct envblock *env, const char *src, const char *expected,
+                  const char *tag)
+{
+    struct irx_wkblk_int *wk =
+        (struct irx_wkblk_int *)env->envblock_workblok_ext;
+
+    for (int path = PATH_TW; path <= PATH_BC; path++)
+    {
+        int exit_rc = 0;
+        int rc;
+        int ok;
+        char label[160];
+
+        cap_reset();
+        wk->wkbi_use_bytecode = path;
+        rc = irx_exec_run(src, (int)strlen(src), NULL, 0, &exit_rc, env);
+        wk->wkbi_use_bytecode = 0;
+
+        ok = rc != 0 && strcmp(g_cap, expected) == 0;
+        snprintf(label, sizeof(label), "%s error: %s",
+                 path == PATH_BC ? "bc" : "tw", tag);
+        CHECK(ok, label);
+        if (!ok)
+        {
+            printf("    rc=%d\n", rc);
+            printf("    expected:[%s]\n", expected);
+            printf("    got:     [%s]\n", g_cap);
+        }
     }
 }
 
@@ -343,6 +380,181 @@ static void test_continuation(struct envblock *env)
     loop(env, "do while x<9 &,\n x<2", "", "2 I\n");
 }
 
+static void test_named(struct envblock *env)
+{
+    printf("\n[LEAVE and ITERATE with a control variable]\n");
+
+    both(env,
+         "do i=1 to 3\n  do j=1 to 3\n    if j=2 then leave i\n    say i j\n"
+         "  end\nend\nsay 'z' i j",
+         "1 1\nz 1 2\n", "LEAVE the outer loop");
+    both(env,
+         "do i=1 to 2\n  do j=1 to 3\n    if j=2 then leave j\n    say i j\n"
+         "  end\nend\nsay 'z' i j",
+         "1 1\n2 1\nz 3 2\n", "LEAVE the inner loop by name");
+    both(env,
+         "do i=1 to 3\n  do j=1 to 3\n    if j=2 then iterate i\n"
+         "    say i j\n  end\n  say 'not here'\nend\nsay 'z' i j",
+         "1 1\n2 1\n3 1\nz 4 2\n", "ITERATE the outer loop");
+    both(env,
+         "do i=1 to 2\n  do j=1 to 3\n    if j=2 then iterate j\n"
+         "    say i j\n  end\nend\nsay 'z' i j",
+         "1 1\n1 3\n2 1\n2 3\nz 3 4\n", "ITERATE the inner loop by name");
+    both(env,
+         "do i=1 to 3\n  do j=1 to 3\n    select\n"
+         "      when j=2 then iterate i\n      when i=3 then leave i\n"
+         "      when 1 then say i j\n    end\n  end\nend\nsay 'z' i j",
+         "1 1\n2 1\nz 3 1\n", "out of a SELECT");
+    both(env,
+         "do i=1 to 4\n  do j=1 to 3\n    if j=2 then do\n"
+         "      if i<3 then do\n        say 'it'\n        iterate i\n"
+         "      end\n      say 'lv'\n      leave i\n    end\n    say i j\n"
+         "  end\nend\nsay 'z' i j",
+         "1 1\nit\n2 1\nit\n3 1\nlv\nz 3 2\n", "out of simple DO groups");
+    both(env,
+         "do Idx=1 to 3\n  if idx=2 then leave IDX\n  say idx\nend\n"
+         "say 'z' idx",
+         "1\nz 2\n", "the name in another case");
+    both(env,
+         "do i=1 to 3\n  do forever\n    leave i\n  end\nend\nsay 'z' i",
+         "z 1\n", "past a loop without a control variable");
+    both(env,
+         "do i=1 to 3\n  do 2\n    iterate i\n  end\n  say 'not here'\nend\n"
+         "say 'z' i",
+         "z 4\n", "ITERATE past a counted loop");
+    both(env,
+         "n=0\ndo i=1 to 2\n  do i=1 to 3\n    if i=2 then leave i\n"
+         "    say i\n  end\n  n=n+1\n  if n>2 then leave\nend\nsay 'z' i n",
+         "1\nz 3 1\n", "LEAVE picks the inner of two loops on i");
+    both(env,
+         "do i=1 to 2\n  do i=1 to 3\n    if i=2 then iterate i\n"
+         "    say i\n  end\n  say 'o'\n  leave\nend",
+         "1\n3\no\n", "ITERATE picks the inner of two loops on i");
+    both(env,
+         "do a.1=1 to 3\n  do j=1 to 2\n    if a.1=2 then iterate a.1\n"
+         "    if a.1=3 then leave a.1\n    say a.1 j\n  end\nend\n"
+         "say 'z' a.1",
+         "1 1\n1 2\nz 3\n", "a compound control variable");
+
+    /* The two names differ in their last character only. */
+    both(env,
+         "do abcdefghijklmnopqrstuvwxyzabcdefghijklmn1=1 to 2\n"
+         "  do abcdefghijklmnopqrstuvwxyzabcdefghijklmn2=1 to 2\n"
+         "    leave abcdefghijklmnopqrstuvwxyzabcdefghijklmn1\n"
+         "  end\n  say 'not here'\nend\nsay 'z'",
+         "z\n", "long names are told apart");
+    fails(env,
+          "do abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnop1=1 to 2\n"
+          "  say 'b'\n"
+          "  leave abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnop2\n"
+          "end\nsay 'n'",
+          "b\n", "a name of 69 characters, other last character");
+
+    loop(env, "do i=1 to 9 while x<2", "  iterate i\n", "2 3\n");
+    loop(env, "do i=1 to 9 until x=3", "  iterate i\n", "3 3\n");
+    loop(env, "do i=1 for 3", "  iterate i\n", "3 4\n");
+    loop(env, "do i=1 by 2 for 3 while x<9", "  iterate i\n", "3 7\n");
+    loop(env, "do i=1 to 5 while x<9", "  if x=2 then leave i\n", "2 2\n");
+    loop(env, "do i=1 to 5 until x=9", "  if x=2 then leave i\n", "2 2\n");
+    loop(env, "do i=1 for 5", "  if x=2 then leave i\n", "2 2\n");
+
+    both(env,
+         "do i=1 to 3\n  do j=1 to 3\n    if j=2 then iterate,\n      i\n"
+         "    say i j\n  end\nend\nsay 'z' i",
+         "1 1\n2 1\n3 1\nz 4\n", "ITERATE continued before the name");
+    both(env,
+         "do i=1 to 3\n  do j=1 to 3\n    if j=2 then leave,\n      i\n"
+         "    say i j\n  end\nend\nsay 'z' i",
+         "1 1\nz 1\n", "LEAVE continued before the name");
+
+    both(env,
+         "do i=1 to 2\n  call sub\n  say 'back' i\nend\nexit\nsub: procedure\n"
+         "  do j=1 to 3\n    if j=2 then leave j\n  end\n  return",
+         "back 1\nback 2\n", "a routine leaves its own loop");
+}
+
+static void test_simple_group(struct envblock *env)
+{
+    printf("\n[a simple DO is not a loop]\n");
+
+    both(env,
+         "do i=1 to 3\n  if i=2 then do\n    leave\n  end\n  say i\nend\n"
+         "say 'z'",
+         "1\nz\n", "LEAVE in a group behind THEN");
+    both(env,
+         "do i=1 to 3\n  if i=2 then do\n    iterate\n  end\n  say i\nend\n"
+         "say 'z'",
+         "1\n3\nz\n", "ITERATE in a group behind THEN");
+    both(env,
+         "do i=1 to 3\n  do\n    do\n      if i=2 then leave i\n    end\n"
+         "  end\n  say i\nend\nsay 'z'",
+         "1\nz\n", "LEAVE by name in two groups");
+    fails(env, "do\n  say 'a'\n  leave\n  say 'b'\nend\nsay 'z'", "a\n",
+          "LEAVE in a group without a loop");
+    fails(env, "do\n  say 'a'\n  iterate\n  say 'b'\nend\nsay 'z'", "a\n",
+          "ITERATE in a group without a loop");
+    fails(env, "select\n  when 1 then leave\nend\nsay 'z'", "",
+          "LEAVE in a SELECT without a loop");
+    fails(env, "select\n  when 1 then iterate\nend\nsay 'z'", "",
+          "ITERATE in a SELECT without a loop");
+}
+
+/* The body of a loop with the control variable i prints b and then runs
+ * the clause, which has to fail. */
+static void bad_target(struct envblock *env, const char *clause)
+{
+    char src[256];
+
+    snprintf(src, sizeof(src), "do i=1 to 3\n  say 'b'\n  %s\nend\nsay 'n'",
+             clause);
+    fails(env, src, "b\n", clause);
+}
+
+static void test_bad_targets(struct envblock *env)
+{
+    printf("\n[no active loop for LEAVE and ITERATE]\n");
+
+    bad_target(env, "leave q");
+    bad_target(env, "iterate q");
+    bad_target(env, "leave 5");
+    bad_target(env, "iterate 5");
+    bad_target(env, "leave 'I'");
+    bad_target(env, "iterate 'I'");
+    bad_target(env, "leave i j");
+    bad_target(env, "iterate i j");
+    bad_target(env, "select; when 1 then leave q; end");
+
+    fails(env, "lbl:\ndo i=1 to 3\n  say 'b'\n  leave lbl\nend\nsay 'n'",
+          "b\n", "LEAVE with the label of a loop");
+    fails(env, "lbl:\ndo i=1 to 3\n  say 'b'\n  iterate lbl\nend\nsay 'n'",
+          "b\n", "ITERATE with the label of a loop");
+    fails(env, "k=1\ndo a.1=1 to 2\n  say 'b'\n  leave a.k\nend\nsay 'n'",
+          "b\n", "no substitution in a compound name");
+    fails(env, "do 3\n  say 'b'\n  leave i\nend\nsay 'n'", "b\n",
+          "a counted loop has no name");
+    fails(env,
+          "do i=1 to 1\nend\ndo j=1 to 1\n  say 'b'\n  leave i\nend\nsay 'n'",
+          "b\n", "a loop that has ended");
+
+    /* The loops of the caller are not active in a routine. */
+    fails(env,
+          "do i=1 to 2\n  call s\nend\nsay 'after' i\nexit\ns: procedure\n"
+          "leave",
+          "", "LEAVE in a routine without a loop");
+    fails(env,
+          "do i=1 to 2\n  call s\nend\nsay 'after' i\nexit\ns:\n  say 'b'\n"
+          "  leave i",
+          "b\n", "LEAVE the loop of the caller");
+    fails(env,
+          "do i=1 to 2\n  call s\nend\nsay 'after' i\nexit\ns:\n  say 'b'\n"
+          "  iterate i",
+          "b\n", "ITERATE the loop of the caller");
+    fails(env,
+          "do i=1 to 2\n  call s\nend\nsay 'after' i\nexit\ns:\n"
+          "  do j=1 to 2\n    say 'b'\n    iterate i\n  end\n  return",
+          "b\n", "from a loop of the routine to one of the caller");
+}
+
 static void test_errors(struct envblock *env)
 {
     printf("\n[what is left of a header is an error]\n");
@@ -369,7 +581,7 @@ int main(void)
     struct irxexte *exte;
     int rc;
 
-    printf("=== DO header (rekx370#368) ===\n");
+    printf("=== DO loops (rekx370#368, #369) ===\n");
 
     rc = irxinit(NULL, &env);
     if (rc != 0 || env == NULL)
@@ -388,6 +600,9 @@ int main(void)
     test_control_phrases(env);
     test_iterate_leave(env);
     test_nested(env);
+    test_named(env);
+    test_simple_group(env);
+    test_bad_targets(env);
     test_continuation(env);
     test_errors(env);
 

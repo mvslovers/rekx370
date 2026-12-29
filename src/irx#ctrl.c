@@ -318,7 +318,7 @@ void irx_ctrl_frame_pop(struct irx_parser *p)
 }
 
 int irx_ctrl_find_do(struct irx_parser *p,
-                     const char *label, int label_len)
+                     const struct irx_token *name)
 {
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
     int i;
@@ -328,19 +328,18 @@ int irx_ctrl_find_do(struct irx_parser *p,
         return -1;
     }
 
-    for (i = es->top - 1; i >= 0; i--)
+    /* The loops in front of a CALL frame are not active in the routine. */
+    for (i = es->top - 1; i >= 0 && es->frames[i].frame_type != FRAME_CALL; i--)
     {
-        if (es->frames[i].frame_type != FRAME_DO)
+        const struct irx_exec_frame *f = &es->frames[i];
+
+        if (f->frame_type != FRAME_DO || f->do_type == DO_SIMPLE)
         {
             continue;
         }
-        if (label == NULL || label_len <= 0)
-        {
-            return i; /* any DO */
-        }
-        if (es->frames[i].do_label_len == label_len &&
-            memcmp(es->frames[i].do_label, label,
-                   (size_t)label_len) == 0)
+        if (name == NULL || (f->ctrl_tok != NULL &&
+                             strcmp(f->ctrl_tok->tok_upper,
+                                    name->tok_upper) == 0))
         {
             return i;
         }

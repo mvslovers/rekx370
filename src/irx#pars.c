@@ -1185,6 +1185,7 @@ static int do_control(struct irx_parser *p, struct irx_exec_frame *f)
     Lzeroinit(&tmp);
 
     f->do_type = DO_CTRL;
+    f->ctrl_tok = cur_tok(p);
     f->ctrl_name_len = sym_to_upper(cur_tok(p), f->ctrl_name, CTRL_NAME_MAX);
     advance_tok(p); /* SYMBOL */
     advance_tok(p); /* =      */
@@ -1343,28 +1344,12 @@ static int do_header(struct irx_parser *p, struct irx_exec_frame *f)
 
 static int kw_do(struct irx_parser *p)
 {
-    struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
     struct irx_exec_frame *f;
 
     f = irx_ctrl_frame_push(p, FRAME_DO);
     if (f == NULL)
     {
         return fail(p, IRXPARS_NOMEM);
-    }
-
-    /* Inherit label from exec_stack->last_label if set. */
-    if (es != NULL && es->last_label_len > 0)
-    {
-        int n = es->last_label_len;
-        if (n >= CTRL_NAME_MAX)
-        {
-            n = CTRL_NAME_MAX - 1;
-        }
-        memcpy(f->do_label, es->last_label, (size_t)n);
-        f->do_label[n] = '\0';
-        f->do_label_len = n;
-        es->last_label_len = 0;
-        es->last_label[0] = '\0';
     }
 
     p->stop_set = IRX_STOP_DO; /* up to the loop body */
@@ -1448,27 +1433,39 @@ static int kw_end(struct irx_parser *p)
 /*  ITERATE [name]                                                    */
 /* ------------------------------------------------------------------ */
 
-static int kw_iterate(struct irx_parser *p)
+/* The loop that LEAVE or ITERATE acts on, as a frame index.  Behind the
+ * keyword stands nothing or one variable symbol. */
+static int loop_target(struct irx_parser *p, int *frame_idx)
 {
-    char label[CTRL_NAME_MAX];
-    int label_len = 0;
-    int frame_idx;
-    struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
+    const struct irx_token *name = NULL;
 
-    /* Optional label */
-    if (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_SYMBOL &&
-        !tok_ends_clause(cur_tok(p)))
+    if (!tok_ends_clause(cur_tok(p)))
     {
-        label_len = sym_to_upper(cur_tok(p), label, CTRL_NAME_MAX);
+        name = cur_tok(p);
+        if (name->tok_type != TOK_SYMBOL || (name->tok_flags & TOKF_CONSTANT))
+        {
+            return fail(p, IRXPARS_SYNTAX);
+        }
         advance_tok(p);
+        if (!tok_ends_clause(cur_tok(p)))
+        {
+            return fail(p, IRXPARS_SYNTAX);
+        }
     }
 
-    frame_idx = irx_ctrl_find_do(p,
-                                 label_len > 0 ? label : NULL,
-                                 label_len);
-    if (frame_idx < 0)
+    *frame_idx = irx_ctrl_find_do(p, name);
+    return *frame_idx < 0 ? fail(p, IRXPARS_SYNTAX) : IRXPARS_OK;
+}
+
+static int kw_iterate(struct irx_parser *p)
+{
+    struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
+    int frame_idx = -1;
+    int rc = loop_target(p, &frame_idx);
+
+    if (rc != IRXPARS_OK)
     {
-        return fail(p, IRXPARS_SYNTAX);
+        return rc;
     }
 
     /* Pop all frames above the target DO frame. */
@@ -1483,30 +1480,16 @@ static int kw_iterate(struct irx_parser *p)
 
 static int kw_leave(struct irx_parser *p)
 {
-    char label[CTRL_NAME_MAX];
-    int label_len = 0;
-    int frame_idx;
     struct irx_exec_stack *es = (struct irx_exec_stack *)p->exec_stack;
-    struct irx_exec_frame *f;
+    int frame_idx = -1;
+    int rc = loop_target(p, &frame_idx);
 
-    /* Optional label */
-    if (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_SYMBOL &&
-        !tok_ends_clause(cur_tok(p)))
+    if (rc != IRXPARS_OK)
     {
-        label_len = sym_to_upper(cur_tok(p), label, CTRL_NAME_MAX);
-        advance_tok(p);
+        return rc;
     }
 
-    frame_idx = irx_ctrl_find_do(p,
-                                 label_len > 0 ? label : NULL,
-                                 label_len);
-    if (frame_idx < 0)
-    {
-        return fail(p, IRXPARS_SYNTAX);
-    }
-
-    f = &es->frames[frame_idx];
-    p->tok_pos = f->loop_end;
+    p->tok_pos = es->frames[frame_idx].loop_end;
 
     /* Pop the target frame and all frames above it. */
     es->top = frame_idx;
@@ -5591,16 +5574,8 @@ static int exec_clause(struct irx_parser *p)
         if (t1 != NULL && t1->tok_type == TOK_SEMICOLON &&
             t1->tok_length == 1 && t1->tok_text[0] == ':')
         {
-            /* Label declaration: record in exec_stack->last_label so
-             * the immediately following DO can associate it.
-             * Labels do NOT clear procedure_allowed. */
-            struct irx_exec_stack *es =
-                (struct irx_exec_stack *)p->exec_stack;
-            if (es != NULL)
-            {
-                es->last_label_len = sym_to_upper(
-                    t0, es->last_label, CTRL_NAME_MAX);
-            }
+            /* Label declaration: CALL and SIGNAL find it in the label
+             * table.  Labels do NOT clear procedure_allowed. */
             advance_tok(p);
             advance_tok(p);
             return IRXPARS_OK;
