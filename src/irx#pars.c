@@ -1667,10 +1667,10 @@ static int kw_otherwise(struct irx_parser *p)
 
 /* ------------------------------------------------------------------ */
 /*  BIF dispatch helper: find + invoke a BIF by upper-case name with  */
-/*  a pre-built lstr_t * argument array.                              */
+/*  a pre-built array of argument strings.                           */
 /*                                                                    */
 /*  Returns IRXPARS_OK on success (*out holds the return value;       */
-/*  caller must lstr_free it), -1 if the name is not a known BIF,    */
+/*  caller must lstr_free it), -1 if the name is not a known BIF,     */
 /*  or another IRXPARS_* code on handler failure.                     */
 /* ------------------------------------------------------------------ */
 

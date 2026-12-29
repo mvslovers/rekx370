@@ -495,7 +495,7 @@ static int num_format(const struct irx_number *n, int dig, int form,
 }
 
 /* ------------------------------------------------------------------ */
-/*  Write a formatted number to a lstr_t *.                           */
+/*  Write a formatted number to an lstr_t.                             */
 /* ------------------------------------------------------------------ */
 
 static int num_to_lstr(struct envblock *env, const struct irx_number *n,
@@ -1171,7 +1171,7 @@ static int num_power(struct envblock *env,
 }
 
 /* ------------------------------------------------------------------ */
-/*  Parse a lstr_t * as a REXX number, return C long for small ints. */
+/*  Parse an lstr_t as a REXX number, return C long for small ints.   */
 /* ------------------------------------------------------------------ */
 
 static int lstr_to_num(struct envblock *env, lstr_t *s,

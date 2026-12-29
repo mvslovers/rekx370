@@ -1994,6 +1994,62 @@ static void test_cps03_address(void)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/*  Results too large for storage                                     */
+/*                                                                    */
+/*  Each count or position asks for more than the size of a result    */
+/*  may be; some of them wrap a 32-bit size_t.  The exec must end    */
+/*  with an error, not with an abend.  The bytecode path records      */
+/*  SYNTAX 5; the token walk records no condition for a BIF that     */
+/*  runs out of storage.                                              */
+/* ------------------------------------------------------------------ */
+
+static void test_too_large(void)
+{
+    static const char *const calls[] = {
+        "x = copies('abcd', 1073741825)",
+        "x = space('a b c d e', 1073741825)",
+        "x = insert('x', 'abc', 2147483647)",
+        "x = overlay('x', 'abc', 2147483647)"};
+
+    printf("\n--- results too large for storage ---\n");
+
+    for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); i++)
+    {
+        for (int bytecode = 0; bytecode <= 1; bytecode++)
+        {
+            struct envblock *env = NULL;
+            int exit_rc = 0;
+            char label[80];
+
+            if (irxinit(NULL, &env) != 0)
+            {
+                CHECK(0, "irxinit");
+                return;
+            }
+            struct irx_wkblk_int *wk =
+                (struct irx_wkblk_int *)env->envblock_workblok_ext;
+            wk->wkbi_use_bytecode = bytecode;
+
+            int rc = irx_exec_run(calls[i], (int)strlen(calls[i]), NULL, 0,
+                                  &exit_rc, env);
+            int cond = wk->wkbi_last_condition != NULL
+                           ? wk->wkbi_last_condition->code
+                           : 0;
+            int ok = rc != 0 && (!bytecode || cond == SYNTAX_STORAGE);
+
+            snprintf(label, sizeof(label), "%s %s", bytecode ? "BC" : "TW",
+                     calls[i]);
+            CHECK(ok, label);
+            if (!ok)
+            {
+                printf("    rc=%d cond=%d\n", rc, cond);
+            }
+            irxterm(env);
+        }
+    }
+}
+
 int main(void)
 {
     printf("=== WP-21a + WP-21b Phase C+D+E+F: BIFs ===\n");
@@ -2023,6 +2079,7 @@ int main(void)
     test_error_paths();
     test_find_phrase_cap();
     test_cps03_address();
+    test_too_large();
 
     printf("\n=== %d/%d passed (%d failed) ===\n",
            tests_passed, tests_run, tests_failed);

@@ -1050,7 +1050,7 @@ The evaluation stack type is `struct bc_stack_slot` (defined in
 
 ```c
 struct bc_stack_slot {
-    PLstr   str;        /* canonical string form; always valid */
+    lstr_t *str;        /* canonical string form; always valid */
     int32_t type_cache; /* 0=none, IRXBC_STACK_LINTEGER=1     */
     int32_t int_cache;  /* integer fast-path value             */
 };

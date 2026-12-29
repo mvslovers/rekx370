@@ -140,7 +140,7 @@ Next candidates, ranked by the new profile (share ≠ lever — see the doc):
   first cut to simple variables; build checklist (free/scope/stem-shadow
   invalidation, compound key-rebuild) in the diag doc.
 - **VM value copy-elision** (complementary) — the ~14 % lstring/VM-slot
-  string-copy cluster (`slot_set_buf`/`Lstrcpy`/`Lfx`); pairs with the inline
+  string-copy cluster (`slot_set_buf`/`lstr_copy`/`lstr_reserve`); pairs with the inline
   cache to fully drain `VPOOLGTB`. Memory-bound.
 - **OC-11** — HLASM / threaded dispatch for `IRXBEXEC` (the 20.6 % dispatch-loop
   self-time; real on-target, the product also builds `-O0`). CPU-bound → weak

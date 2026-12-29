@@ -106,7 +106,7 @@ switch (function)
 | Enums | snake_case | `enum tok_type` |
 | Enum values | ALL_CAPS | `TOK_SYMBOL`, `VPOOL_OK` |
 | Macros / constants | ALL_CAPS | `MAX_BUFFER_SIZE`, `ENVBLOCK_ID` |
-| Library prefix | yes, always | `irx_`, `vpool_`, `lstr_`, `Lstr` |
+| Library prefix | yes, always | `irx_`, `vpool_`, `lstr_` |
 
 Short/terse names are OK for system-level code:
 
