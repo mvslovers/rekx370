@@ -4,15 +4,14 @@ version = "1.0.0-dev"
 type = "application"
 
 [toolchain]
-# Pins the refs release.yml builds the published artifacts against; build.yml
-# deliberately keeps floating on main so a cc370/libc370 regression surfaces
-# in a PR build (mbt#68). cc370 is omitted -- it defaults to main and has no
-# releases to pin to yet.
-# 2.3.1: the C runtime startup is a member of libc.a from 2.3.0 on,
-# so no module names a startup object (mvslovers/mbt#158). An older libc.a
-# would quietly link crt0 where these modules used to have crt1. 2.3.1
-# rather than 2.3.0 for the subtask cleanup fix (mvslovers/libc370#431).
-libc370 = "2.3.1"
+# The libc370 release 1.0.0 is built and tested with. The repository has no CI
+# that would apply the pin: the build itself refuses an older libc370 but
+# accepts a newer one, so compare the installed version before a release.
+# 2.3.0 is the technical floor: from there on the C runtime startup is a member
+# of libc.a and no module names a startup object (mvslovers/mbt#158); an older
+# libc.a would quietly link crt0 where these modules used to have crt1.
+# cc370 is not pinned. This libc370 release was tested with cc370 1.6.6.
+libc370 = "2.30.4"
 
 [build]
 # -Os after mbt's -O1 (the last -O wins): about 8 % smaller code, which
