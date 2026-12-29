@@ -934,7 +934,7 @@ static void loop_set_iterate(struct bcom_ctx *ctx, struct bc_loop_ctx *f,
 /* The loop that LEAVE or ITERATE acts on: the innermost repetitive DO
  * or, with name, the innermost one that has this symbol as its control
  * variable.  SELECT and a simple DO are not loops. */
-static struct bc_loop_ctx *loop_find(struct bcom_ctx *ctx,
+static struct bc_loop_ctx *loop_find(const struct bcom_ctx *ctx,
                                      const struct irx_token *name)
 {
     int i;
