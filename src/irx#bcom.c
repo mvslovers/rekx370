@@ -217,6 +217,7 @@ enum bc_unsup_reason
     BC_UNSUP_EXPR_DEPTH,           /* expression nested too deep (#294) */
     BC_UNSUP_CTL_DEPTH,            /* block too deep, no END to skip to */
     BC_UNSUP_NO_END,               /* DO or SELECT without END          */
+    BC_UNSUP_NO_BODY,              /* no instruction behind THEN/ELSE   */
     BC_UNSUP_COUNT                 /* sentinel — table size; keep last  */
 };
 
@@ -609,22 +610,6 @@ static void consume_eoc(struct bcom_ctx *ctx)
 {
     const struct irx_token *t = tok_at(ctx, 0);
     if (t != NULL && (t->tok_type == TOK_EOC || tok_is_semi(t)))
-    {
-        ctx->pos++;
-    }
-}
-
-/* Skip a single logical-newline (TOK_EOC) so a THEN/ELSE/WHEN body that
- * begins on the next physical line is found.  A ';' is deliberately NOT
- * skipped: a ';' immediately after THEN/ELSE is a null clause (an empty
- * conditional body), matching the token-walk interpreter.  The ';' is
- * left in place for the caller's clause-separator consume_eoc, and the
- * empty body is produced by bc_stmt's tok_is_semi early-return.  Using
- * consume_eoc here instead would swallow the ';' and wrongly absorb the
- * following clause as the body. */
-static void consume_newline(struct bcom_ctx *ctx)
-{
-    if (tok_type_at(ctx, 0, TOK_EOC))
     {
         ctx->pos++;
     }
@@ -2998,6 +2983,26 @@ static void bc_condition(struct bcom_ctx *ctx)
     ctx->stop_set = IRX_STOP_NONE;
 }
 
+/* Step over the clause ends behind THEN or ELSE to their instruction: a
+ * null clause is none (SC28-1883-0, IF, note 1), and neither is END,
+ * ELSE, THEN, WHEN, OTHERWISE or the end of the source.  Without an
+ * instruction the program is not compiled, the token walk raises the
+ * error.  Returns 0 in that case. */
+static int bc_to_body(struct bcom_ctx *ctx)
+{
+    skip_eoc(ctx);
+
+    const struct irx_token *t = tok_at(ctx, 0);
+    if (t == NULL || t->tok_type == TOK_EOF || tok_is_instr(ctx, "END") ||
+        tok_is_instr(ctx, "ELSE") || tok_is_instr(ctx, "THEN") ||
+        tok_is_instr(ctx, "WHEN") || tok_is_instr(ctx, "OTHERWISE"))
+    {
+        BC_FAIL_UNSUP(ctx, BC_UNSUP_NO_BODY);
+        return 0;
+    }
+    return 1;
+}
+
 static void C_if_bc(struct bcom_ctx *ctx)
 {
     int jf_patch;
@@ -3011,13 +3016,17 @@ static void C_if_bc(struct bcom_ctx *ctx)
         return;
     }
 
+    skip_eoc(ctx);
     if (!tok_kw(ctx, 0, "THEN"))
     {
         BC_FAIL_UNSUP(ctx, BC_UNSUP_IF_THEN);
         return;
     }
     ctx->pos++; /* consume THEN */
-    consume_newline(ctx);
+    if (!bc_to_body(ctx))
+    {
+        return;
+    }
 
     jf_patch = emit_jmp_op(ctx, OP_JF);
     if (jf_patch < 0)
@@ -3030,7 +3039,7 @@ static void C_if_bc(struct bcom_ctx *ctx)
     {
         return;
     }
-    consume_eoc(ctx);
+    skip_eoc(ctx);
 
     if (tok_is_instr(ctx, "ELSE"))
     {
@@ -3042,7 +3051,10 @@ static void C_if_bc(struct bcom_ctx *ctx)
         patch_jmp_to_here(ctx, jf_patch);
 
         ctx->pos++; /* consume ELSE */
-        consume_newline(ctx);
+        if (!bc_to_body(ctx))
+        {
+            return;
+        }
 
         bc_stmt(ctx);
         if (ctx->rc != IRXBC_OK)
@@ -3098,13 +3110,17 @@ static void C_select_bc(struct bcom_ctx *ctx)
                 break;
             }
 
+            skip_eoc(ctx);
             if (!tok_kw(ctx, 0, "THEN"))
             {
                 BC_FAIL_UNSUP(ctx, BC_UNSUP_WHEN_THEN);
                 break;
             }
             ctx->pos++; /* consume THEN */
-            consume_newline(ctx);
+            if (!bc_to_body(ctx))
+            {
+                break;
+            }
 
             jf_patch = emit_jmp_op(ctx, OP_JF);
             if (jf_patch < 0)
@@ -4765,6 +4781,7 @@ static const char *const bc_unsup_text[BC_UNSUP_COUNT] = {
     [BC_UNSUP_EXPR_DEPTH] = "expression nested too deep",
     [BC_UNSUP_CTL_DEPTH] = "control stack full outside any block",
     [BC_UNSUP_NO_END] = "DO or SELECT without END",
+    [BC_UNSUP_NO_BODY] = "THEN or ELSE without an instruction",
 };
 
 const char *irx_bc_unsup_text(int reason)

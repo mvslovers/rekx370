@@ -14,7 +14,7 @@
 /*    3. the continuation is a BLANK ("1 2"), not "12";               */
 /*    4. an operator may follow or precede the continuation;          */
 /*    5. a comma in an argument list separates arguments only when    */
-/*       another token follows it on the same logical clause;         */
+/*       another token follows it on the same line;                   */
 /*    6. the REXXCPS line-166 clause shape compiles on the bytecode   */
 /*       path.                                                        */
 /*                                                                    */
@@ -322,7 +322,7 @@ static void test_operator_on_next_line(struct envblock *env)
 
 /* ------------------------------------------------------------------ */
 /*  Argument lists: only a comma that something follows on the same   */
-/*  logical clause separates arguments (rekx370#274, #377).           */
+/*  line separates arguments (rekx370#274, #377).                     */
 /* ------------------------------------------------------------------ */
 
 #define SHOW_ARGS "\nexit\nsub: say arg() \"<\"arg(1)\"><\"arg(2)\"><\"arg(3)\">\"; return"

@@ -29,7 +29,11 @@
 /*    6. once a WHEN has matched, nothing else runs up to the END of   */
 /*       its SELECT, on both paths (rekx370#370);                      */
 /*    7. an IF or SELECT in a branch that is not taken is skipped as   */
-/*       a whole, on both paths (rekx370#379, #381).                   */
+/*       a whole, on both paths (rekx370#379, #381);                   */
+/*    8. any number of clause ends may stand in front of THEN, behind */
+/*       THEN and ELSE and in front of ELSE, and a THEN or ELSE with  */
+/*       no instruction behind it is an error (rekx370#383, #384,     */
+/*       #385).                                                        */
 /*                                                                    */
 /*  Cross-compile build (Linux/gcc):                                  */
 /*    LSTR="-I contrib/lstring370-0.1.0-dev/include"                  */
@@ -882,6 +886,129 @@ static void test_skipped_if_select(struct envblock *env)
 /*  main                                                              */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/*  Clause ends around THEN and ELSE (rekx370#383, #384, #385)        */
+/*                                                                    */
+/*  A ';' and a line end are both clause ends, and a null clause is   */
+/*  not an instruction (SC28-1883-0, IF, note 1).                     */
+/* ------------------------------------------------------------------ */
+
+struct clause_case
+{
+    const char *tag;
+    const char *src;
+    const char *expected; /* for an error: what is printed before it */
+};
+
+static const struct clause_case g_clause_ok[] = {
+    /* #383: ';' and a line end in front of ELSE */
+    {"ELSE of the inner IF", "if 1 then\n  if 0 then say 'a';\n  else say 'b';\nsay 'z'", "b\nz\n"},
+    {"ELSE in a skipped IF", "if 0 then if 1 then say 'a';\nelse say 'b'\nsay 'z'", "z\n"},
+    {"ELSE of a single IF", "if 0 then say 'a';\nelse say 'b'\nsay 'z'", "b\nz\n"},
+    {"ELSE behind null clauses", "if 0 then do; say 'a'; end;\n;\nelse say 'b'\nsay 'z'", "b\nz\n"},
+    /* #384: a clause end in front of THEN */
+    {"THEN at the start of a line", "if 1\nthen say 5\nsay 'z'", "5\nz\n"},
+    {"';' in front of THEN", "if 1; then say 'a'\nsay 'z'", "a\nz\n"},
+    {"';' in front of THEN, not taken", "if 0; then say 'a'\nsay 'z'", "z\n"},
+    {"WHEN, THEN on the next line", "select\nwhen 1\nthen say 5\nend\nsay 'z'", "5\nz\n"},
+    {"WHEN, ';' in front of THEN", "select; when 1; then say 'a'; end\nsay 'z'", "a\nz\n"},
+    {"THEN DO on a new line", "if 1\nthen do; say 'a'; end\nsay 'z'", "a\nz\n"},
+    {"skipped DO, THEN on a new line", "if 0 then do; if 1\nthen do; say 'x'; end; end\nsay 'z'", "z\n"},
+    /* #385: a ';' behind THEN or ELSE is not an instruction */
+    {"THEN; not taken", "if 0 then; say 'a'\nsay 'z'", "z\n"},
+    {"THEN; taken", "if 1 then; say 'a'\nsay 'z'", "a\nz\n"},
+    {"ELSE; not taken", "if 1 then say 'a'; else; say 'b'\nsay 'z'", "a\nz\n"},
+    {"ELSE; taken", "if 0 then say 'a'; else; say 'b'\nsay 'z'", "b\nz\n"},
+    {"several null clauses", "if 0 then;\n\n; say 'a'\nsay 'z'", "z\n"},
+    {"THEN; DO", "if 0 then;\ndo; say 'a'; end; else;\ndo; say 'b'; end\nsay 'z'", "b\nz\n"},
+    {"THEN; LEAVE", "do i=1 to 3; if i=2 then; leave; say i; end", "1\n"},
+    {"nested, skipped", "if 0 then if 1 then; say 'a'; else; say 'b'\nsay 'z'", "z\n"},
+    {"nested, two ELSE", "if 0 then if 1 then; say 'a'; else; say 'b'; else; say 'c'\nsay 'z'", "c\nz\n"},
+    {"WHEN THEN; not taken", "select; when 0 then; say 'a'; otherwise say 'b'; end\nsay 'z'", "b\nz\n"},
+    {"WHEN THEN; taken", "select; when 1 then; say 'a'; otherwise say 'b'; end\nsay 'z'", "a\nz\n"},
+    {"skipped SELECT, THEN;", "if 0 then; select; when 1; then; say 'a'; end\nsay 'z'", "z\n"},
+    /* NOP is an instruction, and so is an assignment to a keyword */
+    {"THEN NOP", "if 1 then nop; else say 'b'\nsay 'z'", "z\n"},
+    {"variable named then", "then=9; if then=9; then say then\nsay 'z'", "9\nz\n"},
+    {"assignment to else", "if 1 then say 'a'; else=3; say else\nsay 'z'", "a\n3\nz\n"},
+    {"assignment to end", "if 1 then; end=4; say end\nsay 'z'", "4\nz\n"}};
+
+/* A THEN or ELSE with no instruction behind it. */
+static const struct clause_case g_clause_bad[] = {
+    {"IF taken, end of source", "say 'x'; if 1 then;", "x\n"},
+    {"IF not taken, end of source", "say 'x'; if 0 then;", "x\n"},
+    {"IF taken, ELSE", "say 'x'; if 1 then; else say 'b'", "x\n"},
+    {"IF not taken, ELSE", "say 'x'; if 0 then; else say 'b'", "x\n"},
+    {"IF taken, END", "do i=1 to 3; say i; if 1 then; end", "1\n"},
+    {"IF not taken, END", "do i=1 to 3; say i; if 0 then; end", "1\n"},
+    {"IF, END on the next line", "do i=1 to 3; say i; if i=2 then\nend", "1\n"},
+    {"ELSE taken, end of source", "say 'x'; if 0 then say 'a'; else;", "x\n"},
+    {"ELSE not taken, end of source", "say 'x'; if 1 then say 'a'; else;", "x\na\n"},
+    {"ELSE taken, END", "do; if 0 then say 'a'; else; end", ""},
+    {"ELSE not taken, END", "do; if 1 then say 'a'; else; end", "a\n"},
+    {"skipped nested IF", "say 'x'; if 0 then if 1 then; else nop", "x\n"},
+    {"THEN THEN", "say 'x'; if 1 then then say 'a'", "x\n"},
+    {"ELSE THEN", "say 'x'; if 0 then nop; else then say 'a'", "x\n"},
+    {"ELSE ELSE", "say 'x'; if 0 then nop; else; else say 'a'", "x\n"},
+    {"WHEN taken, WHEN", "select; when 1 then; when 1 then say 'b'; end", ""},
+    {"WHEN not taken, WHEN", "select; when 0 then; when 1 then say 'b'; end", ""},
+    {"WHEN taken, OTHERWISE", "select; when 1 then; otherwise say 'o'; end", ""},
+    {"WHEN not taken, OTHERWISE", "select; when 0 then; otherwise say 'o'; end", ""},
+    {"WHEN taken, END", "select; when 1 then; end", ""},
+    {"WHEN not taken, END", "select; when 0 then; end", ""}};
+
+#define CASE_COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+/* Both paths print exactly expected and then end with an error. */
+static void both_stop(struct envblock *env, const struct clause_case *c)
+{
+    struct irx_wkblk_int *wk = (struct irx_wkblk_int *)env->envblock_workblok_ext;
+
+    for (int bc = 0; bc <= 1; bc++)
+    {
+        int exit_rc = 0;
+        int rc;
+        char label[160];
+
+        cap_reset();
+        wk->wkbi_use_bytecode = bc;
+        rc = irx_exec_run(c->src, (int)strlen(c->src), NULL, 0, &exit_rc, env);
+        wk->wkbi_use_bytecode = 0;
+
+        snprintf(label, sizeof(label), "%s error: %s", bc ? "bc" : "tw",
+                 c->tag);
+        CHECK(rc != 0 && strcmp(g_cap, c->expected) == 0, label);
+        if (rc == 0 || strcmp(g_cap, c->expected) != 0)
+        {
+            printf("    rc=%d\n", rc);
+            printf("    expected:[%s]\n", c->expected);
+            printf("    got:     [%s]\n", g_cap);
+        }
+    }
+}
+
+static void test_clause_ends(struct envblock *env)
+{
+    printf("\n[clause ends around THEN and ELSE]\n");
+
+    for (int i = 0; i < CASE_COUNT(g_clause_ok); i++)
+    {
+        both_exact(env, g_clause_ok[i].src, g_clause_ok[i].expected,
+                   g_clause_ok[i].tag);
+    }
+    for (int i = 0; i < CASE_COUNT(g_clause_bad); i++)
+    {
+        both_stop(env, &g_clause_bad[i]);
+    }
+
+    /* The token walk cannot run these two: an internal function call
+     * ends there with RC=24 (rekx370#263). */
+    bc_exact(env, "if 1\nthen say f()\nexit\nf: return 5", "5\n",
+             "THEN on a new line, function call");
+    bc_exact(env, "select\nwhen 1\nthen say f()\nend\nexit\nf: return 5", "5\n",
+             "WHEN, THEN on a new line, function call");
+}
+
 int main(void)
 {
     struct envblock *env = NULL;
@@ -912,6 +1039,7 @@ int main(void)
     test_sub_keywords(env);
     test_select_after_match(env);
     test_skipped_if_select(env);
+    test_clause_ends(env);
 
     irxterm(env);
 

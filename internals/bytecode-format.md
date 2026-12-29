@@ -515,7 +515,7 @@ the two slots.  Token-Walk `kw_address` bare-form is a no-op (documented TODO in
 - `ADDRESS` (bare) → `OP_ADDRESS_TOGGLE`
 - `ADDRESS TSO` / `ADDRESS 'MVS'` (constant env) → `OP_ADDRESS_SET sym_idx`
 - `ADDRESS VALUE expr` → `bc_exp0` + `OP_ADDRESS_VALUE`
-- `ADDRESS env command` (one-shot) → `bc_expr` + `OP_COMMAND env_sym`
+- `ADDRESS env command` (one-shot) → `bc_exp0` + `OP_COMMAND env_sym`
 
 ### 3.13 NUMERIC (WP-BC-NUMERIC)
 
@@ -538,7 +538,7 @@ settings automatically.  A single opcode carries a 1-byte sub-code.
 | `NUMSUB_FORM_ENG` | 3 | — | `wkbi_form = NUMFORM_ENGINEERING` |
 
 For `NUMSUB_DIGITS`/`NUMSUB_FUZZ` the value expression is pushed on the eval stack
-by the preceding `bc_expr`; the VM pops it and validates it with `vm_lstr_to_long`
+by the preceding `bc_exp0`; the VM pops it and validates it with `vm_lstr_to_long`
 (a verbatim copy of the token-walk `lstr_to_long` in `src/irx#pars.c`, kept in
 lockstep under the CON-18 freeze).  An invalid value raises SYNTAX
 (`IRXBC_ERR_ARITH` → `check_syntax_trap`), so `SIGNAL ON SYNTAX` can trap it.
@@ -559,8 +559,8 @@ It also stands for a wrong argument of `UPPER` and for the data stack
 instructions (§3.15), where the rest of the clause is skipped.
 
 **Forms compiled:**
-- `NUMERIC DIGITS expr` → `bc_expr` + `OP_SET_NUMERIC NUMSUB_DIGITS`
-- `NUMERIC FUZZ expr` → `bc_expr` + `OP_SET_NUMERIC NUMSUB_FUZZ`
+- `NUMERIC DIGITS expr` → `bc_exp0` + `OP_SET_NUMERIC NUMSUB_DIGITS`
+- `NUMERIC FUZZ expr` → `bc_exp0` + `OP_SET_NUMERIC NUMSUB_FUZZ`
 - `NUMERIC FORM SCIENTIFIC` → `OP_SET_NUMERIC NUMSUB_FORM_SCI`
 - `NUMERIC FORM ENGINEERING` → `OP_SET_NUMERIC NUMSUB_FORM_ENG`
 - `NUMERIC name = expr` (e.g. `numeric = 5`) → not the instruction; compiled as an
@@ -619,6 +619,8 @@ The following constructs cause `IRXBC_ERR_UNSUP` from the compiler:
 - `PARSE PULL` / `PARSE LINEIN` (`OP_PULL_FROM_QUEUE` stub raises `IRXBC_ERR_UNSUP` at runtime)
 - Semicolons as clause separators within a source line
 - Variable delimiter `(varname)` in PARSE templates
+- A `THEN` or `ELSE` with no instruction behind it: a syntax error, which the
+  compiler leaves to the token walk to raise
 
 These limitations are tracked as follow-up items for WP-BC-09+.
 

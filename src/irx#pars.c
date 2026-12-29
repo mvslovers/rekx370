@@ -695,14 +695,6 @@ static void skip_to_clause_end(struct irx_parser *p)
     }
 }
 
-static void skip_eoc(struct irx_parser *p)
-{
-    while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
-    {
-        advance_tok(p);
-    }
-}
-
 static void skip_terminators(struct irx_parser *p)
 {
     while (cur_tok(p) != NULL &&
@@ -750,10 +742,28 @@ static int skip_block_or_clause(struct irx_parser *p)
     return IRXPARS_OK;
 }
 
+/* Step over the clause ends behind THEN or ELSE to their instruction: a
+ * null clause is none (SC28-1883-0, IF, note 1), and neither is END,
+ * ELSE, THEN, WHEN, OTHERWISE or the end of the source. */
+static int to_body(struct irx_parser *p)
+{
+    skip_terminators(p);
+
+    const struct irx_token *t = cur_tok(p);
+    if (t == NULL || t->tok_type == TOK_EOF ||
+        tok_is_kw(p, p->tok_pos, "END") || tok_is_kw(p, p->tok_pos, "ELSE") ||
+        tok_is_kw(p, p->tok_pos, "THEN") || tok_is_kw(p, p->tok_pos, "WHEN") ||
+        tok_is_kw(p, p->tok_pos, "OTHERWISE"))
+    {
+        return fail(p, IRXPARS_SYNTAX);
+    }
+    return IRXPARS_OK;
+}
+
 /* Skip one complete instruction: a simple clause, a DO/SELECT block or
  * an IF with its THEN and ELSE instructions.
  * On entry, tok_pos should point at the first token of the instruction
- * (leading EOC tokens are consumed first).
+ * or at a terminator in front of it.
  * On return, tok_pos points to the first terminator after the
  * instruction (i.e., the caller should then consume trailing EOC).
  *
@@ -765,16 +775,13 @@ static int skip_instruction(struct irx_parser *p)
 
     for (;;)
     {
-        const struct irx_token *t;
         int end_pos;
         int rc;
 
-        skip_eoc(p);
-
-        t = cur_tok(p);
-        if (t == NULL || t->tok_type == TOK_EOF)
+        rc = to_body(p);
+        if (rc != IRXPARS_OK)
         {
-            return IRXPARS_OK;
+            return rc;
         }
 
         if (tok_is_kw(p, p->tok_pos, "IF"))
@@ -1543,22 +1550,18 @@ static int kw_if(struct irx_parser *p)
     cond_true = (cond_val != 0);
     Lfree(p->alloc, &cond);
 
-    /* Consume THEN (required). */
-    /* Skip any EOC between condition and THEN. */
-    while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
-    {
-        advance_tok(p);
-    }
+    /* THEN is required; clause ends may stand in front of it. */
+    skip_terminators(p);
     if (!sym_matches(cur_tok(p), "THEN"))
     {
         return fail(p, IRXPARS_SYNTAX);
     }
     advance_tok(p); /* consume THEN */
 
-    /* Skip any EOC/whitespace between THEN and its clause. */
-    while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
+    rc = to_body(p);
+    if (rc != IRXPARS_OK)
     {
-        advance_tok(p);
+        return rc;
     }
 
     if (cond_true)
@@ -1594,26 +1597,11 @@ static int kw_if(struct irx_parser *p)
             return IRXPARS_OK;
         }
 
-        /* Consume trailing terminators of the THEN clause. */
-        while (cur_tok(p) != NULL &&
-               (cur_tok(p)->tok_type == TOK_EOC ||
-                cur_tok(p)->tok_type == TOK_SEMICOLON))
-        {
-            advance_tok(p);
-        }
-
         /* Check for ELSE and skip it. */
-        while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
-        {
-            advance_tok(p);
-        }
+        skip_terminators(p);
         if (tok_is_kw(p, p->tok_pos, "ELSE"))
         {
             advance_tok(p);
-            while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
-            {
-                advance_tok(p);
-            }
             rc = skip_instruction(p);
         }
     }
@@ -1625,24 +1613,16 @@ static int kw_if(struct irx_parser *p)
         {
             return rc;
         }
-        while (cur_tok(p) != NULL &&
-               (cur_tok(p)->tok_type == TOK_EOC ||
-                cur_tok(p)->tok_type == TOK_SEMICOLON))
-        {
-            advance_tok(p);
-        }
 
         /* Check for ELSE and execute it. */
-        while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
-        {
-            advance_tok(p);
-        }
+        skip_terminators(p);
         if (tok_is_kw(p, p->tok_pos, "ELSE"))
         {
             advance_tok(p);
-            while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
+            rc = to_body(p);
+            if (rc != IRXPARS_OK)
             {
-                advance_tok(p);
+                return rc;
             }
             rc = exec_clause(p);
         }
@@ -1716,19 +1696,17 @@ static int kw_when(struct irx_parser *p)
     Lfree(p->alloc, &cond);
 
     /* Consume THEN */
-    while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
-    {
-        advance_tok(p);
-    }
+    skip_terminators(p);
     if (!sym_matches(cur_tok(p), "THEN"))
     {
         return fail(p, IRXPARS_SYNTAX);
     }
     advance_tok(p);
 
-    while (cur_tok(p) != NULL && cur_tok(p)->tok_type == TOK_EOC)
+    rc = to_body(p);
+    if (rc != IRXPARS_OK)
     {
-        advance_tok(p);
+        return rc;
     }
 
     if (cond_true)

@@ -6,7 +6,7 @@ Forward-looking development plan. This is the **single source of truth** for
 database; this file orders the open work into strategic axes and is kept current
 as phases complete.
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 
 ---
 
@@ -201,6 +201,9 @@ whole-program fallback to token-walk.
   fast-path at DIGITS≠9 / FUZZ>0 and must not be removed.
 
 Open items:
+- **Syntax errors found by the compiler** — a `THEN` or `ELSE` with no
+  instruction behind it (rekx370#385) falls back to the token walk, which raises
+  the error. Before the token walk can go, the bytecode path has to raise it.
 - **WP-BC-INT** — bytecode INTERPRET (runtime compilation). Deferred (low
   priority): INTERPRET is absent from BOTH the bytecode and the token-walk path,
   so it is NOT a decommission blocker — the token-walk fallback offers nothing
