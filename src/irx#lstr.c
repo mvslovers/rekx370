@@ -292,35 +292,11 @@ static int classify_number(const unsigned char *p, size_t n)
 
 int _Lisnum(PLstr s)
 {
-    int class;
-
-    if (s == NULL)
+    if (s == NULL || s->pstr == NULL || s->len == 0)
     {
         return LNUM_NOT_NUM;
     }
-    if (s->type == LINTEGER_TY)
-    {
-        return LNUM_INTEGER;
-    }
-    if (s->type == LREAL_TY)
-    {
-        return LNUM_REAL;
-    }
-    if (s->pstr == NULL || s->len == 0)
-    {
-        return LNUM_NOT_NUM;
-    }
-
-    class = classify_number(s->pstr, s->len);
-    if (class == LNUM_INTEGER)
-    {
-        s->type = LINTEGER_TY;
-    }
-    else if (class == LNUM_REAL)
-    {
-        s->type = LREAL_TY;
-    }
-    return class;
+    return classify_number(s->pstr, s->len);
 }
 
 /* ------------------------------------------------------------------ */

@@ -262,7 +262,7 @@ static void vcache_flush(struct vpool_cache_slot *var_cache, int n_syms)
 /* ================================================================== */
 
 /* Copy a PLstr to an Lstr by value (used for call frame arg saving). */
-static int lstr_copy(struct lstr_alloc *alloc, Lstr *dst, PLstr src)
+static int vm_lstr_copy(struct lstr_alloc *alloc, Lstr *dst, PLstr src)
 {
     size_t len = Llen(src);
 
@@ -1197,7 +1197,6 @@ static int vm_set_sigl(struct irx_vpool *pool, struct irx_wkblk_int *wk,
     val.pstr = (unsigned char *)text;
     val.len = (size_t)i32toa((int32_t)e->line, text);
     val.maxlen = val.len;
-    val.type = LSTRING_TY;
     return vpool_set_buf(pool, "SIGL", 4, &val, 0, 0);
 }
 
@@ -1210,7 +1209,6 @@ static int vm_set_rc(struct irx_vpool *pool, int32_t rc)
     val.pstr = (unsigned char *)text;
     val.len = (size_t)i32toa(rc, text);
     val.maxlen = val.len;
-    val.type = LSTRING_TY;
     return vpool_set_buf(pool, "RC", 2, &val, 0, 0);
 }
 
@@ -1537,7 +1535,6 @@ int irx_bc_execute(struct envblock *envblock,
         }
         memcpy(la[0].pstr, args, (size_t)args_len);
         la[0].len = (size_t)args_len;
-        la[0].type = LSTRING_TY;
         le[0] = 1;
         top_args = la;
         top_arg_exists = le;
@@ -2814,7 +2811,7 @@ int irx_bc_execute(struct envblock *envblock,
                                 continue;
                             }
                             PLstr src = stack[sp - nargs + ci].str;
-                            if (lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
+                            if (vm_lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
                             {
                                 vm_rc = IRXBC_ERR_STOR;
                                 goto done;
@@ -2978,7 +2975,7 @@ int irx_bc_execute(struct envblock *envblock,
                                 continue;
                             }
                             PLstr src = stack[sp - nargs + ci].str;
-                            if (lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
+                            if (vm_lstr_copy(alloc, &cf->args[ci], src) != LSTR_OK)
                             {
                                 vm_rc = IRXBC_ERR_STOR;
                                 goto done;

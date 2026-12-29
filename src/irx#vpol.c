@@ -512,7 +512,6 @@ int vpool_get(struct irx_vpool *pool, const PLstr name, PLstr value)
         stem_key.pstr = name->pstr;
         stem_key.len = (size_t)(dot + 1);
         stem_key.maxlen = stem_key.len;
-        stem_key.type = LSTRING_TY;
 
         /* Don't fall into infinite recursion: only fall back on a
          * true compound, i.e. there is at least one character
@@ -834,7 +833,6 @@ int vpool_get_buf(struct irx_vpool *pool, const char *name_data, int name_len,
     name.pstr = (unsigned char *)name_data;
     name.len = (size_t)name_len;
     name.maxlen = (size_t)name_len;
-    name.type = LSTRING_TY;
 
     if (matches_exposed_stem(pool, &name) && pool->parent != NULL)
     {
@@ -878,7 +876,6 @@ int vpool_get_buf(struct irx_vpool *pool, const char *name_data, int name_len,
         stem_key.pstr = name.pstr;
         stem_key.len = (size_t)(dot + 1);
         stem_key.maxlen = stem_key.len;
-        stem_key.type = LSTRING_TY;
 
         stem_idx = bucket_index(pool, &stem_key);
         stem_e = find_in_bucket(pool->buckets[stem_idx], &stem_key);
@@ -972,7 +969,6 @@ int vpool_get_cached(struct irx_vpool *pool, const char *name_data,
     name.pstr = (unsigned char *)name_data;
     name.len = (size_t)name_len;
     name.maxlen = (size_t)name_len;
-    name.type = LSTRING_TY;
 
     idx = bucket_index(pool, &name);
     e = find_in_bucket(pool->buckets[idx], &name);
@@ -1018,7 +1014,6 @@ int vpool_set_buf(struct irx_vpool *pool, const char *name_data, int name_len,
     name.pstr = (unsigned char *)name_data;
     name.len = (size_t)name_len;
     name.maxlen = (size_t)name_len;
-    name.type = LSTRING_TY;
 
     if (matches_exposed_stem(pool, &name) && pool->parent != NULL)
     {
@@ -1083,7 +1078,6 @@ int vpool_drop_buf(struct irx_vpool *pool, const char *name_data, int name_len)
     name.pstr = (unsigned char *)name_data;
     name.len = (size_t)name_len;
     name.maxlen = (size_t)name_len;
-    name.type = LSTRING_TY;
 
     return vpool_drop(pool, &name);
 }
@@ -1103,7 +1097,6 @@ int vpool_drop_stem_all(struct irx_vpool *pool,
     stem_lstr.pstr = (unsigned char *)stem_data;
     stem_lstr.len = (size_t)stem_len;
     stem_lstr.maxlen = (size_t)stem_len;
-    stem_lstr.type = LSTRING_TY;
 
     /* If this stem is exposed to a parent pool, delegate there. */
     if (matches_exposed_stem(pool, &stem_lstr) && pool->parent != NULL)

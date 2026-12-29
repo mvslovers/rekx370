@@ -63,7 +63,6 @@ static Lstr make_lstr(const char *cstr)
     s.pstr = (unsigned char *)(unsigned long)cstr;
     s.len = strlen(cstr);
     s.maxlen = s.len;
-    s.type = LSTRING_TY;
     return s;
 }
 
@@ -78,9 +77,6 @@ static void test_lisnum_integers(void)
 
     s = make_lstr("42");
     CHECK(_Lisnum(&s) == LNUM_INTEGER, "'42' is INTEGER");
-    CHECK(s.type == LINTEGER_TY, "'42' type cached LINTEGER_TY");
-    /* Second call hits the cache. */
-    CHECK(_Lisnum(&s) == LNUM_INTEGER, "cached result still INTEGER");
 
     s = make_lstr("  -123  ");
     CHECK(_Lisnum(&s) == LNUM_INTEGER,
@@ -97,7 +93,6 @@ static void test_lisnum_reals(void)
 
     s = make_lstr("3.14");
     CHECK(_Lisnum(&s) == LNUM_REAL, "'3.14' is REAL");
-    CHECK(s.type == LREAL_TY, "'3.14' type cached LREAL_TY");
 
     s = make_lstr("-.5");
     CHECK(_Lisnum(&s) == LNUM_REAL, "'-.5' is REAL");

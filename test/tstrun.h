@@ -1,8 +1,8 @@
 /* ------------------------------------------------------------------ */
 /*  tstrun.h - run an exec on both paths and check what it did        */
 /*                                                                    */
-/*  Shared by tstcmd.c and tstupper.c.  Each test is one translation  */
-/*  unit, so the header defines its state and functions as static.    */
+/*  Shared by the tst*.c files that include it.  Each is one          */
+/*  translation unit, so state and functions are static.              */
 /* ------------------------------------------------------------------ */
 
 #ifndef TSTRUN_H
@@ -161,7 +161,7 @@ static void expect(const char *src, const char *expected, const char *tag)
 /* The exec ends with an error before it says "after".  `code` is the
  * SYNTAX number of the recorded condition, 0 for any error.  The token
  * walk records none for some errors, among them a division by zero. */
-static void expect_error(const char *src, int code, const char *tag)
+static inline void expect_error(const char *src, int code, const char *tag)
 {
     for (int path = TOKEN_WALK; path <= BYTECODE; path++)
     {
