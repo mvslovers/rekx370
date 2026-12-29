@@ -93,7 +93,7 @@ static const struct spec_member spec_members[] = {
     {"FIND", 0, 0},
     {"FORM", 265, 0},
     {"FORMAT", 269, 0},
-    {"FORMATBL", 267, 0},
+    {"FORMATBL", 0, 0},
     {"FUZZ", 265, 0},
     {"INDEX", 0, 0},
     {"INSERT", 0, 0},
