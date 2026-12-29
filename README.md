@@ -28,41 +28,50 @@ designed to be interface-compatible with the TSO/E Version 2 REXX specification
 ## Project Structure
 
 ```
-rexx370/
-  inc/            C headers
-    irx.h           IBM-compatible control block definitions
-    irxanchr.h      ECT-slot anchor API + IRXANCHR registry structs/prototypes
-    irxwkblk.h      Internal Work Block (per-environment interpreter state)
-    irxfunc.h       Service function prototypes
-  src/            C source (CRENT370)
-    irxstor.c       Storage Management Replaceable Routine
-    irxinit.c       IRXINIT - Environment Initialization
-    irxterm.c       IRXTERM - Environment Termination
-    irx#anch.c      ECTENVBK anchor: push on IRXINIT, pop on IRXTERM
-    irxuid.c        User ID Replaceable Routine
-    irxmsgid.c      Message ID Replaceable Routine
-  mac/            HLASM macros and DSECTs
-    irxenvb.mac     ENVBLOCK DSECT
-    irxparm.mac     PARMBLOCK DSECT
-  test/           Test programs
-    test_phase1.c   Phase 1 smoke test
-  docs/           Documentation for users
-    extensions.md   Extensions beyond SC28-1883-0, limits that differ from z/OS
-  internals/      Documentation for maintainers
-    architecture.md Architecture design
-    ROADMAP.md      Current status and what's next
-  jcl/            Sample JCL
-  build/          Build artifacts
-  project.toml    Build configuration
+asm/          Assembler source
+docs/         Documentation for users
+include/      C headers, including the IBM-compatible control blocks (irx.h)
+internals/    Documentation for maintainers
+mbt/          Build tool (Git submodule)
+scripts/      Helper scripts
+src/          C source
+test/         Tests for the host and for MVS
+tso/          TSO integration: patched IBM TSO modules and their test driver
+build/        Build output (created by make)
 ```
 
 ## Build
 
-Requires: c2asm370, CRENT370, HLASM (for macros)
+The project is cross-built on Linux or macOS. It needs:
 
+- CC/370 (cc370) and LIBC/370 (libc370), with `cc370`, `as370`, `ld370` and `ar370` on the
+  `PATH`. The [CC/370 installation instructions](https://github.com/mvslovers/cc370#install-a-release)
+  install both, together with the assembler macros (maclib370). LIBC/370 must be at least the
+  version named under `[toolchain]` in `project.toml`; the build stops on an older one.
+- GNU Make, Git and Python 3.12 or later
+- a C compiler for the host, callable as `cc` (for the host tests)
+- network access to GitHub
+
+The build tool, [mbt](https://github.com/mvslovers/mbt), comes as a Git submodule.
+`make test-host` compiles lstring370 from source and expects it next to this repository,
+in `../lstring370`, at the version that `mbt.lock` names.
+
+Starting in an empty directory:
+
+```sh
+git clone https://github.com/mvslovers/rekx370.git
+git clone https://github.com/mvslovers/lstring370.git
+cd rekx370
+git submodule update --init
+lstring=$(python3 -c 'import json; print(json.load(open("mbt.lock"))["mvslovers/lstring370"]["version"])')
+git -C ../lstring370 checkout -q "v$lstring"
+make deps       # download the released lstring370 library into .mbt/deps
+make            # build the load modules into build/
+make test-host  # build and run the tests on the host
 ```
-mbt build
-```
+
+Run `make deps` before the first `make`; without it the build stops with an error that does
+not name the missing dependency.
 
 ## Architecture
 
