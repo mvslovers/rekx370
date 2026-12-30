@@ -1,4 +1,4 @@
-         TITLE 'IKJCT437 - REXX/370 EXEC CLASSIFIER AND RUNNER'
+         TITLE 'IKJCT437 - REKX/370 EXEC CLASSIFIER AND RUNNER'
 *
 *  IKJCT437 - Decide whether an exec is REXX and, if it is, run it.
 *             Called from IKJCT430 before anything is stacked.
@@ -36,7 +36,7 @@
 *
 *  ---- Why the checks are in this order ----
 *
-*  No BLDL.  The question is not "is REXX/370 on disk" but "is a REXX
+*  No BLDL.  The question is not "is REKX/370 on disk" but "is a REXX
 *  environment usable now".  ECTENVBK (ECT+X'30') is only a HINT and
 *  is never dereferenced unchecked: BREXX/370 stores its own context
 *  there and leaves it behind pointing at storage it has freed
@@ -333,7 +333,7 @@ WASREXX  DS    0H
 * ------------------------------------------------------------------
 *             Only with a REXX environment: the second level tells
 *             the user to add '/* REXX */', which helps nobody on a
-*             system where REXX/370 is not up.  Same check as the
+*             system where REKX/370 is not up.  Same check as the
 *             main path: IRXANCHR, then FINDENV (Mike, 2026-09-27).
 *             The base is COMMON's: R12 is set to where COMMON's
 *             BALR would put it, so FINDENV and the literals resolve

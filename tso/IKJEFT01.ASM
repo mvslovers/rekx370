@@ -1,5 +1,17 @@
          TITLE 'IKJEFT01 -- TMP INITIALIZATION ROUTINE                 *00001000
                         '                                               00002000
+*        STATUS - (LEVEL OF THIS SOURCE BEFORE ZMG0002)                 ZMG0002 
+*        LASTUPD         = JCLIN    TYPE=UPD                            ZMG0002 
+*        LIBRARIES       = DISTLIB=AOST4                                ZMG0002 
+*        FMID            = EBB1102                                      ZMG0002 
+*        RMID            = UY13431                                      ZMG0002 
+*        SUPING          = AY08746                                      ZMG0002 
+*        LMOD            = IKJEFT01                                     ZMG0002 
+*        CHANGE ACTIVITY - USERMOD ZMG0002                              ZMG0002 
+*        IKJEFT01 (TMP) CALLS THE NEW CSECT IKJEFTRX AT START-UP, IN    ZMG0002 
+*          THE FOREGROUND AND IN THE BACKGROUND.  IKJEFTRX CREATES THE  ZMG0002 
+*          REXX LANGUAGE PROCESSOR ENVIRONMENT OF THE SESSION.  THE     ZMG0002 
+*          CHANGED LINES CARRY RXPTF.                                   ZMG0002 
          ENTRY  IKJEFT0A                                                00003000
          ENTRY  IKJEFWAI                                        TK5     00003500
 IKJEFT01 CSECT ,                                                01S0002 00004000
@@ -863,7 +875,7 @@ STACK    NI    LOADNOW(WRKAPTR1),B'10111111'                    01S0465 00878000
 *    /* CHECK RETURN CODE FOR NORMAL STACK COMPLETION                */ 00904000
 *    IF BKGMODE = BKGDNOW           /* CHK FOR BACKGROUND MODE       */ 00905000
 *        &( RCODE = D8              /*   & INDD OPEN FAILURE         */ 00906000
-*          ×RCODE = D12)            /*     OR OUTDD OPEN FAILURE     */ 00907000
+*          |RCODE = D12)            /*     OR OUTDD OPEN FAILURE     */ 00907000
 *       THEN DO;                    /* YES, OPEN FAILURE             */ 00908000
          TM    BKGMODE(WRKAPTR2),B'10000000'                    01S0477 00909000
          BNO   @RF00477                                         01S0477 00910000
@@ -1051,7 +1063,7 @@ FCMD001  LA    @15,TMPZEROS(,WRKAPTR1)                          01S0495 00982000
 @RF00530 IPK                                                    TK5             
          L     @03,SPROK1                                       TK5             
          SPKA  0(@03)                                           TK5             
-*REXX/370 -- bring up the language processor environment.       RXPTF           
+*REKX/370 -- bring up the language processor environment.       RXPTF           
 *        Both the foreground and the background path reach      RXPTF           
 *        @RF00530, so the batch TMP is covered too, which       RXPTF           
 *        IRXTMPW never was.                                     RXPTF           
@@ -1451,7 +1463,7 @@ IKJEFLR  STM   @14,@12,@SA00003                                 01S0563 01213000
 *      END;                                                     01S0569 01230000
 *                                                               01S0569 01231000
 *    IF ASXBUSER = ZEROES            /* CHK FOR NO USERID SUPPLIED   */ 01232000
-*       × STATUS ^= CONTINUE         /*   OR QUIT FLAG               */ 01233000
+*       | STATUS ^= CONTINUE         /*   OR QUIT FLAG               */ 01233000
 *     THEN                           /* YES,                         */ 01234000
 @RF00565 L     @01,PSAAOLD                                      01S0570 01237000
          L     @01,ASCBASXB(,@01)                               01S0570 01238000
@@ -1569,7 +1581,7 @@ INIT     STM   @14,@12,@SA00004                                 01S0575 01294000
 *                                                               01S0603 01348000
          MVI   CNTLBITS,X'00'                                   01S0603 01349000
 *    IF CVTRAC = ZERO                /* CHK IF RACF IS IN SYSTEM     */ 01350000
-*        × RCVTUADS = ZEROES         /* CHK IF UADS RECOGNIZED       */ 01351000
+*        | RCVTUADS = ZEROES         /* CHK IF UADS RECOGNIZED       */ 01351000
 *      THEN                          /* NO,                          */ 01352000
          L     @01,CVTPTR                                       01S0604 01354000
          L     @01,CVTRAC(,@01)                                 01S0604 01355000
@@ -1653,7 +1665,7 @@ INIT     STM   @14,@12,@SA00004                                 01S0575 01294000
 *        GEN   (SLL   GPR01F,24)                                01S0623 01433000
 *        NODEFS NOREFS NOSETS NOEXIT NOFLOWS SEQFLOW;           01S0623 01434000
          SLL   GPR01F,24                                                01435000
-*        GPR00F = GPR00F × GPR01F; /* SP IN HIGH BYTE */        01S0624 01436000
+*        GPR00F = GPR00F | GPR01F; /* SP IN HIGH BYTE */        01S0624 01436000
          OR    GPR00F,GPR01F                                    01S0624 01437000
 *        GPR01F = -1; /* INDICATE A GETMAIN REQUEST */          01S0625 01438000
          SLR   GPR01F,GPR01F                                    01S0625 01439000
@@ -1757,10 +1769,10 @@ CHKUSER  STM   @14,@12,@SA00004                                 01S0645 01525000
          L     @06,STATUS                                       01S0646 01528000
          LTR   @06,@06                                          01S0646 01529000
          BNZ   @RF00646                                         01S0646 01530000
-*        NEWBLOCK = BLOCK0;          /* FIND USERID××0 IN SYS1.UADS  */ 01531000
+*        NEWBLOCK = BLOCK0;          /* FIND USERID||0 IN SYS1.UADS  */ 01531000
          LA    @07,240                                          01S0648 01532000
          ST    @07,NEWBLOCK                                     01S0648 01533000
-*        CALL FIND;                  /* FIND USERID ×× BLOCK#        */ 01534000
+*        CALL FIND;                  /* FIND USERID || BLOCK#        */ 01534000
 *                                                               01S0649 01535000
          BAL   @14,FIND                                         01S0649 01536000
 *        NEWBLOCK = HEX40;           /* NO NEW BLOCK YET             */ 01537000
@@ -2333,7 +2345,7 @@ CLEANUP  STM   @14,@12,@SA00004                                 01S0805 02050000
          ST    @02,RETCODE                                      01S0827 02101000
 *      ELSE                          /* NO, PROCESS NOT SUCCESSFUL   */ 02102000
 *        IF STATUS = ERRUSER         /* CHK FOR PROCESS FAILURE      */ 02103000
-*            ×ASXBUSER = ZEROES      /*   OR NO USERID SUPPLIED      */ 02104000
+*            |ASXBUSER = ZEROES      /*   OR NO USERID SUPPLIED      */ 02104000
 *          THEN                      /* YES,                         */ 02105000
          B     @RC00826                                         01S0828 02106000
 @RF00826 CLC   STATUS(4),@CF00034                               01S0828 02107000
@@ -2596,7 +2608,7 @@ FINDBLOC STM   @14,@12,@SA00006                                 01S0886 02365000
          LTR   @03,@03                                          01S0887 02370000
          BNZ   @RF00887                                         01S0887 02371000
 *        NEWBLOCK =                  /* SET NEW BLOCK ID WITH        */ 02372000
-*           (FINDOFFS/DCBBLKSI)×ZONE;  /*  NUMBER IN EBCDIC          */ 02373000
+*           (FINDOFFS/DCBBLKSI)|ZONE;  /*  NUMBER IN EBCDIC          */ 02373000
          L     @04,@PC00006                                     01S0889 02374000
          L     @01,FINDOFFS(,@04)                               01S0889 02375000
          L     @02,DCBPTR(,WRKAPTR1)                            01S0889 02376000
@@ -2619,7 +2631,7 @@ FINDBLOC STM   @14,@12,@SA00006                                 01S0886 02365000
 *          THEN DO;                                             01S0891 02393000
          C     @05,CURBLOCK                                     01S0891 02394000
          BE    @RF00891                                         01S0891 02395000
-*            CALL FIND;              /* FIND USERID ×× USERIDB#      */ 02396000
+*            CALL FIND;              /* FIND USERID || USERIDB#      */ 02396000
 *                                                               01S0893 02397000
          BAL   @14,FIND                                         01S0893 02398000
 *            CURBLOCK = NEWBLOCK;    /* NOW WE HAVE A NEW BLOCK #    */ 02399000
@@ -2634,7 +2646,7 @@ FINDBLOC STM   @14,@12,@SA00006                                 01S0886 02365000
 *                RESPECIFY (GPR00P) RSTD;                       01S0897 02408000
 *                GPR00P = ADDR(UADSBUF);  /* ADDRESS FOR UADS MEMBER */ 02409000
          L     GPR00P,UADSBUFP                                  01S0898 02410000
-*                GEN REFS(DCB,SYNAD) /* READ USERID ×× BLOCK#        */ 02411000
+*                GEN REFS(DCB,SYNAD) /* READ USERID || BLOCK#        */ 02411000
 *                (READ DECB,SF,DCB,(GPR00P),,,,MF=E);           01S0899 02412000
          READ DECB,SF,DCB,(GPR00P),,,,MF=E                              02413000
 *                RESPECIFY (GPR00P) UNRSTD;                     01S0900 02414000
@@ -2816,12 +2828,12 @@ FIND     STM   @14,@12,@SA00007                                 01S0944 02587000
          L     @03,STATUS                                       01S0945 02591000
          LTR   @03,@03                                          01S0945 02592000
          BNZ   @RF00945                                         01S0945 02593000
-*        USERIDB# = NEWBLOCK;        /* USERID ×× NEWBLOCK #         */ 02594000
+*        USERIDB# = NEWBLOCK;        /* USERID || NEWBLOCK #         */ 02594000
          L     @05,NEWBLOCK                                     01S0947 02595000
          L     @04,USERIDBP                                     01S0947 02596000
          STC   @05,USERIDB#(,@04)                               01S0947 02597000
 *        RESPECIFY (GPR15P) RSTD;                               01S0948 02598000
-*        GEN SETS(DCB) REFS(USERID)  /* FIND USERID ×× BLOCK#        */ 02599000
+*        GEN SETS(DCB) REFS(USERID)  /* FIND USERID || BLOCK#        */ 02599000
 *       (FIND DCB,USERID,D);                                    01S0949 02600000
          FIND DCB,USERID,D                                              02601000
 *        RETCODE = GPR15P;           /* SAVE FIND RETURN CODE        */ 02602000
@@ -2834,7 +2846,7 @@ FIND     STM   @14,@12,@SA00007                                 01S0944 02587000
          BZ    @RF00952                                         01S0952 02609000
 *            STATUS = FINDERR;       /*   SET FIND-ERROR RETURN CODE */ 02610000
          MVC   STATUS(4),@CF00095                               01S0953 02611000
-*        USERIDB# = HEX40;           /* USERID ×× BLANKS             */ 02612000
+*        USERIDB# = HEX40;           /* USERID || BLANKS             */ 02612000
 *                                                               01S0954 02613000
 @RF00952 L     @01,USERIDBP                                     01S0954 02614000
          MVI   USERIDB#(@01),X'40'                              01S0954 02615000

@@ -53,6 +53,7 @@ build/
 !test/mvs/*.jcl
 !test/mvs/jcl/*.jcl
 !test/zos/jcl/*.jcl
+!tso/jcl/*.jcl
 .build-warnings
 .mbt/
 contrib/

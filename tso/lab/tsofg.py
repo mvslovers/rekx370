@@ -17,9 +17,10 @@ device keeps a TSO session after the TCP connection drops; typing into such a
 screen drives somebody else's session. Any unrecognised screen stops the run.
 Use a user ID of its own -- IBMUSER is often logged on (IKJ56425I IN USE).
 
-TSOFG_HOST overrides the TN3270 address (default: MVSCE-LAB). Why this exists: the batch TMP cannot show
-whether output reaches a terminal, and a test that only checks RCs cannot
-show whether output arrives at all (knowledge base MVS-TSO-0001, PM-2026-004).
+TSOFG_HOST overrides the TN3270 address (default: MVSCE-LAB). Why this
+exists: the batch TMP cannot show whether output reaches a terminal, and a
+test that only checks RCs cannot show whether output arrives at all
+(knowledge base MVS-TSO-0001, PM-2026-004).
 """
 import os
 import subprocess
@@ -147,6 +148,10 @@ def run_until_ready(s, label):
             continue
         if at_ready(scr) or reenter(scr):
             return scr
+        if "ISPF primary option menu" in text:  # TK5's logon ends in ISPF
+            s.cmd('String("X")')
+            press_enter(s)
+            continue
         # a screen with an input prompt we do not know: stop
         raise RuntimeError(f"unrecognised screen during {label}, see log")
     raise RuntimeError("no READY")
@@ -163,7 +168,9 @@ try:
     # disconnected session shows that session's screen instead; typing
     # there would drive someone else's TSO.
     if "Logon ===>" not in text:
-        if "CLEAR the screen or hit ENTER" not in text:
+        # Hercules' own banner: the device has not reached VTAM yet
+        if ("CLEAR the screen or hit ENTER" not in text
+                and "Hercules Version" not in text):
             raise RuntimeError("not a fresh logon screen -- refusing to type")
         press_enter(s)
         scr = snap(s, "logon prompt")

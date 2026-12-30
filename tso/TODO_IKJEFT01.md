@@ -3,6 +3,13 @@
 Arbeitsstand Teil A: `IRXTMPW` (Wrapper-TMP) wird ersetzt durch ein CSECT
 `IKJEFTRX`, das aus `IKJEFT01` per `BAL` gerufen wird.
 
+## Stand 2026-12-29: IRXINIT wird nach INITENVB gelöscht (#256)
+
+`IKJEFTRX` ruft `DELETE EP=IRXINIT` direkt nach dem Aufruf auf, bei Erfolg wie
+bei Fehler. Voraussetzung ist #255: Keine Adresse in der Umgebung zeigt mehr in
+IRXINIT (`TSTINPTR`). Auch ohne IRXINIT in der Link-List und bei IRXINIT mit
+RC 20 läuft der TMP weiter, und EXEC behandelt alles als CLIST.
+
 ## Stand 2026-09-25: Auslieferung über SMP, nicht per ld370
 
 Der TMP wird **nicht mehr als Ganzes gebaut**. Ausgeliefert werden nur die

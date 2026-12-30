@@ -5,17 +5,21 @@
 #   tso/build.sh ikjeft01   decks for LMOD IKJEFT01: IKJEFT01.o, IKJEFTRX.o
 #   tso/build.sh exec       decks for LMOD EXEC:     IKJCT430.o, IKJCT437.o
 #
-# The TSO load modules are NOT linked here. They ship as an SMP usermod of
-# object decks, and SMP link-edits those into the INSTALLED load module on
-# MVS, which keeps the service already on it (ZP60014, UY16532, UZ82014,
-# ...). Each target also assembles the unpatched IBM source from mvs38src
+# The TSO load modules are NOT linked here, and these decks are not shipped.
+# The usermod carries the sources, the target assembles them with IFOX00
+# (tso/usermod.py), and SMP link-edits the objects into the INSTALLED load
+# module on MVS, which keeps the service already on it (ZP60014, UY16532,
+# UZ82014, ...). The decks are for the tests before the install:
+# tso/lmod_link.py testlib links them into a test library. Each target also
+# assembles the unpatched IBM source from mvs38src
 # as <name>.orig.o: tso/lmod_link.py links it the same way into a test
 # library and proves it reproduces the installed module.
 #
-# The IBM modules are assembled with the pinned as370 and the macro
-# libraries of the mvs38src project; see tso/TODO_IKJEFT01.md for why
-# each of these options is what it is. Override MVS38SRC if that repo
-# does not live next to this one.
+# The IBM modules are assembled with the pinned as370 of the mvs38src
+# project, or the as370 on PATH where that one does not run (AS370 overrides
+# both), and with the macro libraries of that project; see
+# tso/TODO_IKJEFT01.md for why each of these options is what it is.
+# Override MVS38SRC if that repo does not live next to this one.
 #
 # as370 can write an object and exit 0 at severity 8, so the listing's
 # diagnostics are checked as well, not just the exit status.
@@ -28,7 +32,10 @@ MVS38SRC="${MVS38SRC:-$repo/../mvs38src}"
 out="$repo/build/tso"
 mkdir -p "$out"
 
-as370_bin="$MVS38SRC/work/src-states/bin/as370-main"
+as370_bin="${AS370:-$MVS38SRC/work/src-states/bin/as370-main}"
+if ! "$as370_bin" --version >/dev/null 2>&1; then  # missing, or not for this host
+  as370_bin="$(command -v as370)"
+fi
 macros=(
   tk5-recon pls-header
   mvsce-2.1.4-dlib/AMACLIB mvsce-2.1.4-dlib/AMODGEN

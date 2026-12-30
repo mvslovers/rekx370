@@ -20,8 +20,9 @@ sys.path.insert(0, "tso")
 from mbt.jcl import jobcard  # noqa: E402
 import lmod_link as L  # noqa: E402
 
-# Its own library: IBMUSER.RXT.EXEC is full (SE37).
-EXEC_DS = "IBMUSER.RXT.NEST"
+CFG, C_MVS = L.client()
+# Its own library, created when missing.
+EXEC_DS = f"{CFG.hlq}.RXT.NEST"
 ARGSHOW = ("/* REXX - ARGSHOW: what PARSE ARG sees (#331) */\n"
            "parse arg a\n"
            "say 'n='arg() '<'a'>' length(a)\n"
@@ -53,7 +54,10 @@ def main():
         print(__doc__)
         return 2
     steplib = sys.argv[1] if len(sys.argv) > 1 else ""
-    cfg, c = L.client()
+    cfg, c = CFG, C_MVS
+    if not c.dataset_exists(EXEC_DS):
+        c.create_dataset(EXEC_DS, "PO", "FB", 80, 3120, ["TRK", 5, 5, 5],
+                         "SYSDA")
     c.write_member(EXEC_DS, "ARGSHOW", ARGSHOW)
     lib = f"//STEPLIB  DD  DSN={steplib},DISP=SHR\n" if steplib else ""
     jcl = (jobcard("EXECARG", cfg.jes_jobclass, cfg.jes_msgclass,

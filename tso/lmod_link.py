@@ -6,8 +6,9 @@ Run from the repository root after `tso/build.sh exec` / `ikjeft01`:
     python3 tso/lmod_link.py reference exec|ikjeft01 [object]
     python3 tso/lmod_link.py testlib   exec|ikjeft01
 
-The patched TSO modules ship as an SMP usermod: object decks only, and SMP
-link-edits them on MVS into the load module that is already installed.
+The patched TSO modules ship as an SMP usermod: sources that the target
+assembles, and SMP link-edits the objects on MVS into the load module that
+is already installed.
 Nothing else of that module is rebuilt from source, because the installed
 one carries service a rebuild from the IBM sources would silently drop
 (ZP60014 on IKJCT431, UY16532 on IKJCT430, UZ82014 on IKJEFTSC, ...).
@@ -28,13 +29,14 @@ in the CDS (SMP LIST CDS LMOD(...), JOB01219 on MVSCE-LAB):
               ALIAS IKJEFT0A, ENTRY IKJEFT01, SETCODE AC(1), RENT REUS
 
 testlib links the PATCHED decks (ours plus the new module) the same way
-into REXX370.TSO.LINKLIB: an APF library that is not in the link list. A
-batch TMP with that STEPLIB takes PGM=IKJEFT01 and the EXEC command
+into REXX370.TSO.LINKLIB (or the library TSO_TESTLIB names): an APF library
+that is not in the link list. A batch TMP with that STEPLIB takes PGM=IKJEFT01 and the EXEC command
 processor from there, ahead of the LPA and SYS1.CMDLIB, so the patch can be
 tested without touching SYS1 and without affecting anyone else. (EXEC must
 keep its real name: the IKJCT437 hook sits in IKJCT430's IMPLICIT path,
 which only a TMP-dispatched EXEC reaches.)
 """
+import os
 import re
 import sys
 from pathlib import Path
@@ -126,7 +128,7 @@ def cesd(listing):
         listing, re.M), key=lambda t: t[1])
 
 
-TESTLIB = "REXX370.TSO.LINKLIB"
+TESTLIB = os.environ.get("TSO_TESTLIB", "REXX370.TSO.LINKLIB")
 
 
 def reference(which, objfile=None, testlib=False):

@@ -27,8 +27,9 @@ The rules (measured on z/OS, internals/REXX_TSO_INTEGRATION.md):
 
 Each case names what its output must contain with a REXX environment and
 without one (the IBM TMP: everything falls back to CLIST). The test data
-sets are IBMUSER.RXT.EXEC (SYSEXEC) and IBMUSER.RXT.PROC (SYSPROC); the
-members this test needs beyond the old ones are created when missing.
+sets are {HLQ}.RXT.EXEC (SYSEXEC) and {HLQ}.RXT.PROC (SYSPROC); they and
+their members are created when missing. The BREXX cases need BREXX/370 in
+the link list.
 """
 import re
 import sys
@@ -39,11 +40,16 @@ sys.path.insert(0, "tso")
 from mbt.jcl import jobcard  # noqa: E402
 import lmod_link as L  # noqa: E402
 
-LIB = "REXX370.TSO.LINKLIB"
-EXEC_DS = "IBMUSER.RXT.EXEC"
-PROC_DS = "IBMUSER.RXT.PROC"
+CFG, C_MVS = L.client()
+HLQ = CFG.hlq
+LIB = L.TESTLIB
+EXEC_DS = f"{HLQ}.RXT.EXEC"
+PROC_DS = f"{HLQ}.RXT.PROC"
 
 MEMBERS = {
+    (EXEC_DS, "RXA"): "SAY 'HELLO FROM SYSEXEC RXA -- NO COMMENT NEEDED'\n",
+    (PROC_DS, "RXB"): "/* REXX */\nSAY 'HELLO FROM SYSPROC RXB'\n",
+    (PROC_DS, "RXC"): "PROC 0\nWRITE HELLO FROM CLIST RXC\n",
     (PROC_DS, "RXD"): "/* A PLAIN CLIST, COMMENT IN LINE 1 */\n"
                       "WRITE HELLO FROM CLIST RXD\n",
     (EXEC_DS, "CLST"): "WRITE HELLO FROM CLIST CLST\n",
@@ -67,8 +73,8 @@ SAYNF0 = "IKJ56500I COMMAND SAY NOT FOUND"
 # An expectation is a text the command's output must contain; a leading
 # '!' means it must NOT contain it.
 CASES = [
-    # A batch TMP has no prefix; unqualified names need one (IBMUSER).
-    ("PROFILE PREFIX(IBMUSER)", "", ""),
+    # A batch TMP has no prefix; unqualified names need one.
+    (f"PROFILE PREFIX({HLQ})", "", ""),
     ("%RXA", A, "IKJ56500I COMMAND RXA NOT FOUND"),
     ("RXB", B, SAYNF0),
     ("%RXC", C, C),
@@ -111,6 +117,18 @@ BODY = f"""
 //SYSUDUMP DD  SYSOUT=*
 //SYSTSIN  DD  *
 """ + "".join(f" {cmd}\n" for cmd, _, _ in CASES) + "/*\n//\n"
+
+
+def setup(c):
+    """Create the test data sets and the members that are missing."""
+    for ds in (EXEC_DS, PROC_DS):
+        if not c.dataset_exists(ds):
+            c.create_dataset(ds, "PO", "FB", 80, 3120, ["TRK", 5, 5, 5],
+                             "SYSDA")
+        have = members(c, ds)
+        for (mds, mem), text in MEMBERS.items():
+            if mds == ds and mem not in have:
+                c.write_member(ds, mem, text)
 
 
 def members(c, ds):
@@ -194,21 +212,18 @@ def split_output(tsprt):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    cfg, c = CFG, C_MVS
     if mode == "drop-tmp":
-        cfg, c = L.client()
         return drop_tmp(c, cfg)
     if mode not in ("new-tmp", "ibm-tmp", "installed"):
         print(__doc__)
         return 2
-    cfg, c = L.client()
     if mode == "ibm-tmp":
         ibm_tmp_in(c, cfg)
     elif mode == "new-tmp" and "IKJEFT01" not in members(c, LIB):
         print(f"{LIB} holds {members(c, LIB)}: no test TMP for {mode}")
         return 2
-    for (ds, mem), text in MEMBERS.items():
-        if mem not in members(c, ds):
-            c.write_member(ds, mem, text)
+    setup(c)
     jcl = jobcard("RXEXECT", cfg.jes_jobclass, cfg.jes_msgclass,
                   "EXEC TEST") + BODY.replace(
         "<<STEPLIB>>", "" if mode == "installed"
